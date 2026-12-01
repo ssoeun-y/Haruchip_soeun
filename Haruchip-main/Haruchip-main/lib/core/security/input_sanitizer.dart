@@ -50,7 +50,7 @@ class HaruInputSanitizer {
     return '$nick#$tag';
   }
 
-  /// Firestore 전송 전 일반 텍스트 살균 (인젝션 문자 전면 제거)
+  /// 서버 전송 전 일반 텍스트 살균 (인젝션 문자 전면 제거)
   static String sanitizeText(String raw) {
     return raw.replaceAll(_injectionDangerRegex, '').trim();
   }

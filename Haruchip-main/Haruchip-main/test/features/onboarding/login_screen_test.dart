@@ -13,30 +13,47 @@ void main() {
     );
   }
 
-  testWidgets('카카오/애플/구글 로그인 버튼 3개가 모두 노출된다', (tester) async {
+  testWidgets('카카오/네이버/구글 로그인 버튼 3개가 노출되고 애플은 없다', (tester) async {
     await pumpScreen(tester);
 
     expect(find.text('카카오로 시작하기'), findsOneWidget);
-    expect(find.text('애플로 시작하기'), findsOneWidget);
+    expect(find.text('네이버로 시작하기'), findsOneWidget);
     expect(find.text('구글로 시작하기'), findsOneWidget);
+    expect(find.text('애플로 시작하기'), findsNothing);
+    // 순서: 카카오 → 네이버 → 구글
+    final kakaoY = tester.getTopLeft(find.byKey(const Key('login_kakao'))).dy;
+    final naverY = tester.getTopLeft(find.byKey(const Key('login_naver'))).dy;
+    final googleY = tester.getTopLeft(find.byKey(const Key('login_google'))).dy;
+    expect(kakaoY < naverY && naverY < googleY, isTrue);
   });
 
-  testWidgets('카카오 버튼을 누르면 다음 단계로 진행한다', (tester) async {
+  testWidgets('서버 미연결이면 네이버 버튼을 눌러도 다음 단계로 진행하지 않는다', (tester) async {
+    var nextCalled = false;
+    await pumpScreen(tester, onNext: () => nextCalled = true);
+
+    await tester.tap(find.text('네이버로 시작하기'));
+    await tester.pump();
+
+    expect(nextCalled, isFalse);
+  });
+
+  testWidgets('서버 미연결이면 카카오 버튼도 다음 단계로 진행하지 않는다', (tester) async {
     var nextCalled = false;
     await pumpScreen(tester, onNext: () => nextCalled = true);
 
     await tester.tap(find.text('카카오로 시작하기'));
     await tester.pump();
 
-    expect(nextCalled, isTrue);
+    expect(nextCalled, isFalse);
   });
 
-  testWidgets('onNext 없이 버튼을 누르면 카테고리 선택 화면으로 실제 이동한다', (tester) async {
+  testWidgets('콜백이 없어도 미인증 상태로 카테고리 화면에 진입할 수 없다', (tester) async {
     await pumpScreen(tester);
 
     await tester.tap(find.text('카카오로 시작하기'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(CategorySelectionScreen), findsOneWidget);
+    expect(find.byType(CategorySelectionScreen), findsNothing);
+    expect(find.byType(LoginScreen), findsOneWidget);
   });
 }

@@ -82,7 +82,7 @@ void main() {
       expect(find.byType(LoginScreen), findsOneWidget);
     });
 
-    testWidgets('LoginScreen 은 로그인을 건너뛰는 링크가 없다 (구글/애플 로그인만)', (tester) async {
+    testWidgets('LoginScreen 은 로그인을 건너뛰는 링크가 없다 (카카오/네이버/구글 로그인만)', (tester) async {
       await tester.pumpWidget(
         const ProviderScope(
           child: MaterialApp(
@@ -93,11 +93,13 @@ void main() {
 
       expect(find.text('로그인 없이 둘러보기'), findsNothing);
       expect(find.text('구글로 시작하기'), findsOneWidget);
+      expect(find.text('네이버로 시작하기'), findsOneWidget);
+      expect(find.text('애플로 시작하기'), findsNothing);
     });
   });
 
-  group('Apple Review Compliance - Account Deletion & Logout in Settings', () {
-    testWidgets('SettingsScreen displays account section with Apple review account deletion pipeline', (tester) async {
+  group('Account Deletion & Logout in Settings', () {
+    testWidgets('SettingsScreen 계정 섹션: 카카오/네이버/구글 연동 칩 (애플 제거)', (tester) async {
       await tester.pumpWidget(
         const ProviderScope(
           child: MaterialApp(
@@ -107,9 +109,10 @@ void main() {
       );
 
       expect(find.text('계정 및 외부 연동'), findsOneWidget);
-      expect(find.text('애플'), findsOneWidget);
+      expect(find.text('애플'), findsNothing);
       expect(find.text('구글'), findsOneWidget);
       expect(find.text('카카오'), findsOneWidget);
+      expect(find.text('네이버'), findsOneWidget);
     });
   });
 }

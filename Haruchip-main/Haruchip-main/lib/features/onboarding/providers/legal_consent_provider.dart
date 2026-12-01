@@ -1,17 +1,17 @@
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../services/api/haruchip_api.dart';
+import '../../../services/auth/auth_service.dart';
 
 import '../../../services/storage/local_store.dart';
 import '../models/legal_consent.dart';
 
 const String _kLegalConsentStorageKey = 'haruchip_legal_consent_v1';
 
-/// 법적 약관 동의 상태 관리 및 DB(로컬 + Firestore Timestamp) 법적 로깅 노티파이어
+/// 법적 약관 동의 상태 관리 및 DB(로컬 + 하루칩 서버) 법적 로깅 노티파이어
 class LegalConsentNotifier extends Notifier<LegalConsentState> {
   @override
   LegalConsentState build() {
@@ -73,11 +73,9 @@ class LegalConsentNotifier extends Notifier<LegalConsentState> {
     return agreedAt;
   }
 
-  /// [동의하고 시작하기] 최종 확정 및 DB(`marketingAgreedAt: Timestamp`) 법적 로깅
-  Future<DateTime?> commitConsentToDatabase({
-    FirebaseFirestore? firestoreOverride,
-    String? uidOverride,
-  }) async {
+  /// [동의하고 시작하기] 최종 확정 — 기기에 저장하고, 로그인 상태면 서버에도 기록한다.
+  /// 약관 화면은 로그인 전에 나오므로 보통은 로그인 직후 [syncConsentToServer] 가 서버 기록을 맡는다.
+  Future<DateTime?> commitConsentToDatabase({HaruchipApi? apiOverride}) async {
     if (!state.canProceed) return null;
 
     final now = DateTime.now();
@@ -90,12 +88,7 @@ class LegalConsentNotifier extends Notifier<LegalConsentState> {
     );
     _persistLocal();
 
-    await _logToFirestore(
-      firestoreOverride: firestoreOverride,
-      uidOverride: uidOverride,
-      requiredAt: state.requiredTermsAgreedAt ?? now,
-      marketingAt: marketingTs,
-    );
+    await syncConsentToServer(apiOverride: apiOverride);
     return marketingTs;
   }
 
@@ -104,43 +97,22 @@ class LegalConsentNotifier extends Notifier<LegalConsentState> {
     store.writeString(_kLegalConsentStorageKey, jsonEncode(state.toJson()));
   }
 
-  Future<void> _logToFirestore({
-    FirebaseFirestore? firestoreOverride,
-    String? uidOverride,
-    required DateTime requiredAt,
-    required DateTime? marketingAt,
-  }) async {
+  /// 저장된 동의 내용을 서버(`PUT /api/users/me/consent`)에 기록 — 동의 시각은 서버가 남긴다.
+  /// 로그인 전이거나 필수 약관 미동의면 아무것도 하지 않는다. 실패해도 앱 흐름은 막지 않는다.
+  Future<bool> syncConsentToServer({HaruchipApi? apiOverride}) async {
+    if (!state.canProceed) return false;
+    final api = apiOverride ?? (AuthService.instance.isLoggedIn ? AuthService.instance.api : null);
+    if (api == null) return false;
     try {
-      String? uid = uidOverride;
-      FirebaseFirestore? db = firestoreOverride;
-
-      if (db == null) {
-        if (Firebase.apps.isEmpty) return;
-        uid ??= FirebaseAuth.instance.currentUser?.uid;
-        if (uid == null || uid.isEmpty) return;
-        db = FirebaseFirestore.instance;
-      }
-      if (uid == null || uid.isEmpty) return;
-
-      await db.collection('users').doc(uid).set(
-        <String, dynamic>{
-          'legalConsent': <String, dynamic>{
-            'serviceTermsAgreed': state.serviceTermsAgreed,
-            'privacyPolicyAgreed': state.privacyPolicyAgreed,
-            'requiredTermsAgreedAt': Timestamp.fromDate(requiredAt),
-            'marketingAgreed': state.marketingAgreed,
-            'marketingAgreedAt':
-                marketingAt != null ? Timestamp.fromDate(marketingAt) : null,
-            'updatedAt': FieldValue.serverTimestamp(),
-          },
-          'marketingAgreed': state.marketingAgreed,
-          'marketingAgreedAt':
-              marketingAt != null ? Timestamp.fromDate(marketingAt) : null,
-        },
-        SetOptions(merge: true),
-      );
+      await api.put<Map<String, dynamic>>('/api/users/me/consent', data: {
+        'serviceTermsAgreed': state.serviceTermsAgreed,
+        'privacyPolicyAgreed': state.privacyPolicyAgreed,
+        'marketingAgreed': state.marketingAgreed,
+      });
+      return true;
     } catch (e) {
-      debugPrint('LegalConsent Firestore logging skipped/failed: $e');
+      debugPrint('LegalConsent server logging skipped/failed: $e');
+      return false;
     }
   }
 }

@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -462,8 +463,8 @@ class _AddCategoryDashboardModalState
           if (_backgroundImageUrl != null) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(14),
-              child: Image.network(
-                _backgroundImageUrl!,
+              child: Image(
+                image: protectedNetworkImage(_backgroundImageUrl!),
                 height: 100,
                 width: double.infinity,
                 fit: BoxFit.cover,

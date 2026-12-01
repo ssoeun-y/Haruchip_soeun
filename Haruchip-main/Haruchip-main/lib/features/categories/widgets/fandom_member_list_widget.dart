@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -284,8 +285,8 @@ class FandomMemberListWidget extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: member.photoUrl != null && member.photoUrl!.isNotEmpty
                   ? (member.photoUrl!.startsWith('http')
-                      ? Image.network(
-                          member.photoUrl!,
+                      ? Image(
+                          image: protectedNetworkImage(member.photoUrl!),
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => Center(
                             child: Text(

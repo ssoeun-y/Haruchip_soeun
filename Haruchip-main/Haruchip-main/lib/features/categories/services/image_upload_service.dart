@@ -1,33 +1,27 @@
-import 'dart:io';
-
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
-/// 사진 업로드 흐름 — 카테고리&디데이 핸드오프 문서 §6 "이미지 업로드 확정":
-/// 갤러리에서 선택(`image_picker`) → Storage 업로드(`firebase_storage`) →
-/// 다운로드 URL을 `photoUrl`/`Category.backgroundImageUrl`에 저장.
+import '../../../services/auth/auth_service.dart';
+
+/// 사진 업로드 흐름 — 갤러리에서 선택(`image_picker`) → 하루칩 서버 업로드(`POST /api/files`)
+/// → 돌려받은 URL 을 `photoUrl`/`Category.backgroundImageUrl` 에 저장.
+/// (2026-12-01 Firebase Storage 에서 이전)
 ///
-/// 저장 경로를 `users/{uid}/uploads/{folder}/...`로 고정해 `storage.rules`
-/// (repo 루트)가 `request.auth.uid == uid`인 경로만 쓰기를 허용하게 한다 —
-/// CLAUDE.md §9 "Broken Access Control" 대응. 비로그인 상태([currentUser]가
-/// null)면 아무 것도 하지 않고 null을 돌려준다(호출부가 스낵바로 안내).
+/// 서버가 파일 앞부분으로 실제 이미지인지 확인하고(jpg/png/webp/gif/heic, 10MB 이하),
+/// 추측 불가능한 무작위 파일명으로 저장한다 — CLAUDE.md §9. 비로그인 상태면 null(호출부가 스낵바로 안내).
 class ImageUploadService {
   ImageUploadService({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
 
   final ImagePicker _picker;
 
-  /// 갤러리에서 이미지 하나를 골라 업로드하고 다운로드 URL을 돌려준다.
+  /// 갤러리에서 이미지 하나를 골라 업로드하고 URL을 돌려준다.
   /// 로그인 상태가 아니거나 사용자가 선택을 취소하면 null.
   ///
-  /// [folder]는 업로드 목적 구분용 하위 경로 — 예: 'baby', 'pet',
-  /// 'category-background'. 카테고리/항목 id별로 더 세분화하지 않는다(이번
-  /// 단계는 "사진 업로드가 되는가"까지만 — 파일 정리/삭제는 범위 밖).
+  /// [folder]는 업로드 목적 구분용 — 예: 'baby', 'pet', 'category-background' (서버 기록용, 경로에는 안 쓰임).
   Future<String?> pickAndUpload({required String folder}) async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return null;
+    final api = AuthService.instance.api;
+    if (api == null || !AuthService.instance.isLoggedIn) return null;
 
     final picked = await _picker.pickImage(
       source: ImageSource.gallery,
@@ -36,15 +30,13 @@ class ImageUploadService {
     );
     if (picked == null) return null;
 
-    final fileName = '${DateTime.now().microsecondsSinceEpoch}_${picked.name}';
-    final ref = FirebaseStorage.instance.ref('users/$uid/uploads/$folder/$fileName');
-    if (kIsWeb) {
-      final bytes = await picked.readAsBytes();
-      await ref.putData(bytes);
-    } else {
-      await ref.putFile(File(picked.path));
-    }
-    return ref.getDownloadURL();
+    final bytes = await picked.readAsBytes();
+    final form = FormData.fromMap({
+      'file': MultipartFile.fromBytes(bytes, filename: picked.name),
+      'folder': folder,
+    });
+    final res = await api.post<Map<String, dynamic>>('/api/files', data: form);
+    return res?['url'] as String?;
   }
 }
 

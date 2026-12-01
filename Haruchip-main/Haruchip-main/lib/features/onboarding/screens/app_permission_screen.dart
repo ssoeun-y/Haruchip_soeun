@@ -8,6 +8,7 @@ import '../providers/app_permissions_provider.dart';
 import '../widgets/toss_funnel_components.dart';
 import 'category_selection_screen.dart';
 import 'login_screen.dart';
+import '../../../services/auth/auth_service.dart';
 
 /// 토스(Toss) 스타일 온보딩 퍼널 [Step 1: 앱 접근 권한 안내]
 /// 아이폰 SE/미니 등 소형 뷰포트에서도 무스크롤(Zero-Scroll)로 하단 액션 버튼까지 완전 노출되도록 컴팩트 반응형 핏 적용.
@@ -75,6 +76,13 @@ class AppPermissionScreen extends ConsumerWidget {
     }
     if (isSettingsMode) {
       Navigator.of(context).pop();
+      return;
+    }
+    if (!AuthService.instance.isLoggedIn) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+        (route) => false,
+      );
       return;
     }
     Navigator.of(context).push(
@@ -271,7 +279,7 @@ class AppPermissionScreen extends ConsumerWidget {
                           ),
                         ),
 
-                        if (!isSettingsMode) ...[
+                        if (!isSettingsMode && !AuthService.instance.isLoggedIn) ...[
                           Center(
                             child: TextButton(
                               onPressed: () {

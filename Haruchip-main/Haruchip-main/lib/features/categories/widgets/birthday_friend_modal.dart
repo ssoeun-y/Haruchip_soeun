@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -536,7 +537,7 @@ class _BirthdayFriendModalState extends State<_BirthdayFriendModal>
           imageProvider = MemoryImage(base64Decode(base64Content));
         } catch (_) {}
       } else {
-        imageProvider = NetworkImage(_photoUrl!);
+        imageProvider = protectedNetworkImage(_photoUrl!);
       }
     }
 

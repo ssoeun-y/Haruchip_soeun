@@ -1,9 +1,8 @@
 import 'dart:math';
-import 'package:cloud_firestore/cloud_firestore.dart'
-    show FirebaseException, FirebaseFirestore, SetOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/security/input_sanitizer.dart';
+import '../../../services/api/haruchip_api.dart';
 import '../../friends/models/battle_tag_user.dart';
 import '../../friends/providers/friend_system_provider.dart';
 import '../data/calendar_mock_data.dart';
@@ -32,7 +31,7 @@ class CurrentUserProfile {
   final String colorHex;
 }
 
-/// 로그인돼 있으면 Firebase 계정 uid + friendSystemProvider 최신 닉네임/아바타를 실시간 반영
+/// 로그인돼 있으면 하루칩 계정 uid + friendSystemProvider 최신 닉네임/아바타를 실시간 반영
 final currentUserProfileProvider = Provider<CurrentUserProfile>((ref) {
   final user = ref.watch(roomAuthUserProvider).valueOrNull;
   final myBattleProfile = ref.watch(
@@ -60,7 +59,7 @@ final currentUserProfileProvider = Provider<CurrentUserProfile>((ref) {
 
 /// 모임(Room) 그룹 목록 및 실시간 상태 관리 Notifier
 class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
-  /// Firestore 동기화가 켜져 있고(앱) 로그인돼 있으면 내 방들을 실시간 구독한다.
+  /// 서버 동기화가 켜져 있고(앱) 로그인돼 있으면 내 방들을 주기적으로 불러온다.
   /// 그 외(테스트·로그인 전)에는 기존처럼 목업 데이터로 기기 안에서만 동작한다.
   @override
   List<ScheduleRoom> build() {
@@ -93,15 +92,15 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
   }
 
   /// 원격 동기화 대상이면 (remote, 로그인 사용자) — 아니면 null.
-  ({FirestoreRoomRemote remote, RoomUser user})? get _sync {
+  ({RoomRemote remote, RoomUser user})? get _sync {
     final remote = ref.read(roomRemoteProvider);
     final user = remote == null ? null : ref.read(roomAuthUserProvider).valueOrNull;
     return (remote == null || user == null) ? null : (remote: remote, user: user);
   }
 
   void _reportError(Object e) {
-    final msg = e is FirebaseException && e.code == 'permission-denied'
-        ? '권한이 없어 저장하지 못했어요 (보안 규칙을 확인해주세요)'
+    final msg = e is ApiException
+        ? (e.status == 403 || e.status == 404 ? '권한이 없어 저장하지 못했어요: ${e.message}' : e.message)
         : '서버와 동기화하지 못했어요: $e';
     ref.read(roomSyncErrorProvider.notifier).state = msg;
   }
@@ -111,7 +110,7 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
     write().catchError((Object e) => _reportError(e));
   }
 
-  /// 방 만들기 (화면용). 원격이면 Firestore에 만들고, 아니면 기존 [createRoom].
+  /// 방 만들기 (화면용). 원격이면 서버에 만들고, 아니면 기존 [createRoom].
   Future<ScheduleRoom> createRoomSynced({
     required String name,
     String? description,
@@ -189,6 +188,8 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
 
   /// 부방장 지정 / 해제 (방장 전용)
   void toggleCoHost(String roomId, String targetUid) {
+    final before = state.where((r) => r.id == roomId).expand((r) => r.members).where((m) => m.uid == targetUid);
+    final willBeCoHost = before.isNotEmpty && !before.first.isCoHost;
     state = [
       for (final room in state)
         if (room.id == roomId)
@@ -204,6 +205,11 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
         else
           room,
     ];
+    // 서버에도 반영 (방장만 가능 — 예전엔 화면에서만 바뀌었다, 보안 리뷰 M-8)
+    final s = _sync;
+    if (s != null) {
+      _push(() => s.remote.setMemberRole(roomId: roomId, uid: targetUid, coHost: willBeCoHost));
+    }
   }
 
   /// 방장 권한 위임
@@ -225,6 +231,8 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
         else
           room,
     ];
+    final s = _sync;
+    if (s != null) _push(() => s.remote.transferHost(roomId: roomId, newHostUid: newHostUid));
   }
 
   /// 멤버 내보내기 (강퇴)
@@ -240,6 +248,9 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
         else
           room,
     ];
+    // 서버에서도 내보내야 실제로 방 데이터를 못 본다 (보안 리뷰 M-8)
+    final s = _sync;
+    if (s != null) _push(() => s.remote.kickMember(roomId: roomId, uid: targetUid));
   }
 
   /// 친구 목록에서 다중 선택하여 모임에 초대 (즉시 멤버 합류)
@@ -404,7 +415,7 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
           room,
     ];
     final s = _sync;
-    // 규칙상 본인 멤버 정보만 바꿀 수 있다.
+    // 서버 규칙상 본인 멤버 정보만 바꿀 수 있다.
     if (s != null && s.user.uid == uid) {
       _push(
         () => s.remote.updateMyMember(
@@ -460,7 +471,7 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
     if (s != null) _push(() => s.remote.addEvent(roomId: roomId, event: event));
   }
 
-  /// 다중 모임방 동시 일정 연동 (로컬 상태 즉시 반영 + Firestore WriteBatch 원자적 동기화)
+  /// 다중 모임방 동시 일정 연동 (로컬 상태 즉시 반영 + 방마다 서버에 등록)
   Future<void> addRoomEventToMultipleRooms({
     required List<String> roomIds,
     required RoomSharedEvent baseEvent,
@@ -482,22 +493,16 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
           room,
     ];
 
-    // 2) 온라인 환경: Firestore WriteBatch 원자적 일괄 기록
-    try {
-      final db = FirebaseFirestore.instance;
-      final batch = db.batch();
-      for (final rid in uniqueRoomIds) {
-        final ev = baseEvent.copyWith(roomId: rid);
-        final docRef = db
-            .collection('rooms')
-            .doc(rid)
-            .collection('events')
-            .doc(ev.id);
-        batch.set(docRef, ev.toJson());
+    // 2) 온라인 환경: 방마다 서버에 등록 (같은 id 가 이미 있으면 서버가 새 id 로 저장)
+    final s = _sync;
+    if (s == null) return;
+    for (final rid in uniqueRoomIds) {
+      final ev = baseEvent.copyWith(roomId: rid);
+      try {
+        await s.remote.addEvent(roomId: rid, event: ev);
+      } catch (e) {
+        _reportError(e);
       }
-      await batch.commit();
-    } catch (_) {
-      // 오프라인/테스트 환경에서는 로컬 상태만 안전하게 유지
     }
   }
 
@@ -908,12 +913,7 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
     ];
     final s = _sync;
     if (s != null) {
-      _push(() async {
-        await FirebaseFirestore.instance.collection('rooms').doc(roomId).set(
-          {'sharedEventColorHex': normalized},
-          SetOptions(merge: true),
-        );
-      });
+      _push(() => s.remote.setSharedEventColor(roomId: roomId, colorHex: normalized));
     }
   }
 }

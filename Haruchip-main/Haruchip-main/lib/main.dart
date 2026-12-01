@@ -1,6 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,7 +7,11 @@ import 'core/theme/app_font_settings_provider.dart';
 import 'design_system/colors.dart';
 import 'features/calendar/data/room_remote.dart';
 import 'features/onboarding/screens/splash_screen.dart';
-import 'firebase_options.dart';
+import 'models/user/app_user.dart';
+import 'services/api/haruchip_api.dart';
+import 'services/api/token_store.dart';
+import 'services/auth/auth_service.dart';
+import 'services/auth/kakao_auth_service.dart';
 import 'services/storage/local_store.dart';
 import 'services/storage/user_data_remote.dart';
 import 'services/storage/user_scoped_local_store.dart';
@@ -43,26 +44,36 @@ class HaruAppScrollBehavior extends MaterialScrollBehavior {
   }
 }
 
-/// Firebase 프로젝트: `haruchip-6a5aa` (flutterfire configure로 생성된
-/// `firebase_options.dart` 사용). 앱 위젯 트리를 그리기 전에 Firebase를
-/// 반드시 초기화해야 하므로 `main()`을 async로 바꾸고
-/// `WidgetsFlutterBinding.ensureInitialized()`를 먼저 호출한다 — 이게
-/// 없으면 플랫폼 채널이 아직 준비되지 않아 `Firebase.initializeApp()`이
-/// 실패한다.
+/// 하루칩 백엔드(Spring Boot + MariaDB)에 연결해 앱을 시작한다. (2026-12-01 Firebase 완전 제거)
+///
+/// 1. 보안 저장소의 토큰으로 API 클라이언트를 만들고 [AuthService] 에 연결
+/// 2. 카카오 SDK 초기화 (키가 주입된 경우에만)
+/// 3. 저장된 토큰이 있으면 로그인 상태 복원 (`GET /api/users/me`, 최대 5초 — 서버가 꺼져 있어도 앱은 뜬다)
+/// 4. 카테고리/일정/휴지통은 계정별 로컬 캐시 + 서버(`/api/users/me/app-data`) 동기화,
+///    모임방은 서버(`/api/rooms`) 주기 동기화
+///
+/// 서버 주소: `--dart-define=HARUCHIP_API_BASE_URL=...` (없으면 로컬 개발 서버, api_config.dart 참고)
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   // 카테고리/일정/휴지통 로컬 저장소 — Notifier.build()가 동기로 읽을 수
   // 있도록 runApp 전에 미리 로드한다.
   final prefs = await SharedPreferences.getInstance();
+
+  final api = HaruchipApi(tokens: SecureTokenStore());
+  AuthService.instance.configure(api);
+  try {
+    await KakaoAuthService.instance.init();
+  } catch (_) {
+    // 카카오 키 오류여도 앱은 뜬다 — 카카오 버튼에서 안내
+  }
+  await AuthService.instance.restoreSession().timeout(const Duration(seconds: 5), onTimeout: () {});
+
   final container = ProviderContainer(
     overrides: [
       baseLocalStoreProvider.overrideWithValue(SharedPrefsLocalStore(prefs)),
-      userDataRemoteProvider.overrideWithValue(
-        FirestoreUserDataRemote(FirebaseFirestore.instance),
-      ),
-      // 카테고리/일정/휴지통은 로그인한 계정별로 분리 저장하고 Firestore
-      // `users/{uid}/appData`에 동기화한다. 계정이 바뀌면 이 Provider가 새로
+      userDataRemoteProvider.overrideWithValue(ApiUserDataRemote(api)),
+      // 카테고리/일정/휴지통은 로그인한 계정별로 분리 저장하고 서버
+      // `/api/users/me/app-data`에 동기화한다. 계정이 바뀌면 이 Provider가 새로
       // 만들어져 저장된 데이터로 다시 그려진다.
       localStoreProvider.overrideWith(
         (ref) => UserScopedLocalStore(
@@ -71,24 +82,16 @@ void main() async {
           remote: ref.watch(userDataRemoteProvider),
         ),
       ),
-      // 모임방 Firestore 실시간 동기화 (로그인 시)
+      // 모임방 서버 동기화 (로그인 시, 주기적 새로고침)
       roomRemoteProvider.overrideWithValue(
-        FirestoreRoomRemote(FirebaseFirestore.instance, authChanges: firebaseRoomUserChanges()),
+        ApiRoomRemote(api, authChanges: backendRoomUserChanges()),
       ),
     ],
   );
-  // 앱 시작 시 남아 있는 로그인 세션도 같은 경로로 서버 데이터를 불러온다.
+  // 로그인/로그아웃·앱 시작 시 복원된 세션 모두 같은 경로로 서버 데이터를 불러온다.
   container.read(userSessionProvider.notifier).start(
-        FirebaseAuth.instance.authStateChanges().map(
-              (u) => u == null
-                  ? null
-                  : AuthIdentity(
-                      uid: u.uid,
-                      name: u.displayName,
-                      email: u.email,
-                      provider: u.providerData.isEmpty ? null : u.providerData.first.providerId,
-                    ),
-            ),
+        AuthService.instance.authStateChanges
+            .map((u) => u == null ? null : AuthIdentity.fromAppUser(u)),
       );
   runApp(UncontrolledProviderScope(container: container, child: const HaruChipApp()));
 }
@@ -131,24 +134,21 @@ class HaruChipApp extends ConsumerWidget {
   }
 }
 
-/// 앱 시작 지점에서 Firebase 로그인 세션을 확인해 스플래시 완료 후 어디로
+/// 앱 시작 지점에서 하루칩 로그인 세션을 확인해 스플래시 완료 후 어디로
 /// 전환할지 결정한다.
 ///
 /// 모든 유저는 앱 진입 시 브랜드 경험(로고 및 "하루의 소중한 조각들을 담아봐요")
 /// 스플래시를 경험하며, 스플래시 종료 시:
-/// - 기존 로그인 세션이 유지된 유저([User] 존재) → 즉시 [MainShellScreen]으로 진입
-/// - 최초 진입 또는 미인증 유저 → [AppPermissionScreen] 및 토스 온보딩 퍼널로 연결
+/// - 기존 로그인 세션이 유지된 유저 → 즉시 [MainShellScreen]으로 진입
+/// - 최초 진입 또는 미인증 유저 → 로그인 화면으로 연결, 인증 성공 전 다음 단계 차단
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
   @override
   Widget build(BuildContext context) {
-    if (Firebase.apps.isEmpty) {
-      return const SplashScreen();
-    }
-    return StreamBuilder<User?>(
-      stream: FirebaseAuth.instance.authStateChanges(),
-      initialData: FirebaseAuth.instance.currentUser,
+    return StreamBuilder<AppUser?>(
+      stream: AuthService.instance.authStateChanges,
+      initialData: AuthService.instance.currentUser,
       builder: (context, snapshot) {
         final isLoggedIn = snapshot.data != null;
         return SplashScreen(isLoggedIn: isLoggedIn);

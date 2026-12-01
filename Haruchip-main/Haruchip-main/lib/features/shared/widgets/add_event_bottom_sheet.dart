@@ -411,7 +411,7 @@ class _AddEventBottomSheetState extends ConsumerState<AddEventBottomSheet> {
           categoryColorHex: selectedCatColorHex,
         );
 
-        // 현재 모임방 + 선택된 타 모임방 공유 캘린더에 Firestore Batch 동시 연동 등록
+        // 현재 모임방 + 선택된 타 모임방 공유 캘린더에 서버 동시 연동 등록
         final targetRoomIds = <String>{
           if (widget.initialRoomId != null && widget.initialRoomId!.isNotEmpty)
             widget.initialRoomId!,

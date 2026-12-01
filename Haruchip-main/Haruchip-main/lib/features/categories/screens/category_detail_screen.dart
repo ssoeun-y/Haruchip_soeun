@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -1939,7 +1940,7 @@ boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 8
                               image: hasImage
                                   ? DecorationImage(
                                       image: bgConfig.imageUrl!.startsWith('http')
-                                          ? NetworkImage(bgConfig.imageUrl!) as ImageProvider
+                                          ? protectedNetworkImage(bgConfig.imageUrl!)
                                           : AssetImage(bgConfig.imageUrl!),
                                       fit: BoxFit.cover,
                                       colorFilter: ColorFilter.mode(Colors.black.withValues(alpha: 0.15), BlendMode.darken),

@@ -1,17 +1,18 @@
 import 'dart:developer' as developer;
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../api/haruchip_api.dart';
 
 /// 로그인한 사용자의 앱 데이터(카테고리/일정/휴지통 등)를 계정에 붙여 보관하는 원격 저장소.
 ///
-/// Firestore 구조 (CLAUDE.md §4 `users/{uid}`):
+/// 하루칩 백엔드 (`user_app_data` 테이블, 2026-12-01 Firestore 에서 이전):
 /// ```
-/// users/{uid}                 name, email, provider, createdAt, lastLoginAt
-/// users/{uid}/appData/{key}   json(문자열), updatedAt   ← LocalStoreKeys 하나당 문서 하나
+/// GET    /api/users/me/app-data         → { key: json문자열, ... }
+/// PUT    /api/users/me/app-data/{key}   {"json": "..."}
+/// DELETE /api/users/me/app-data/{key}
 /// ```
-/// 접근 제어는 `firestore.rules` — 본인(uid 일치)만 읽고 쓴다.
+/// URL 에 uid 를 받지 않는다 — 서버가 토큰의 사용자 기준으로만 읽고 쓴다(타인 데이터 접근 불가).
 abstract class UserDataRemote {
-  /// 로그인 시 `users/{uid}` 문서를 만들거나(첫 로그인) 마지막 로그인 시각을 갱신한다.
+  /// 로그인 직후 호출. (서버는 가입/로그인 시점에 이미 사용자 행을 만들고 마지막 로그인 시각을 기록한다)
   Future<void> ensureUserDoc({
     required String uid,
     String? name,
@@ -30,20 +31,14 @@ abstract class UserDataRemote {
   Future<void> deleteAll(String uid);
 }
 
-/// 문서 하나(1MiB 한도)에 안전하게 들어가는 최대 크기. 넘으면 저장을 건너뛴다
+/// 서버 한도(900KiB)와 같은 크기. 넘으면 저장을 건너뛴다
 /// (로컬에는 남아 있으므로 데이터가 사라지지는 않는다).
 const int kMaxRemoteValueBytes = 900 * 1024;
 
-class FirestoreUserDataRemote implements UserDataRemote {
-  FirestoreUserDataRemote(this._db);
+class ApiUserDataRemote implements UserDataRemote {
+  ApiUserDataRemote(this._api);
 
-  final FirebaseFirestore _db;
-
-  DocumentReference<Map<String, dynamic>> _userDoc(String uid) =>
-      _db.collection('users').doc(uid);
-
-  CollectionReference<Map<String, dynamic>> _appData(String uid) =>
-      _userDoc(uid).collection('appData');
+  final HaruchipApi _api;
 
   @override
   Future<void> ensureUserDoc({
@@ -52,29 +47,16 @@ class FirestoreUserDataRemote implements UserDataRemote {
     String? email,
     String? provider,
   }) async {
-    final ref = _userDoc(uid);
-    final snap = await ref.get();
-    if (snap.exists) {
-      await ref.update({'lastLoginAt': FieldValue.serverTimestamp()});
-      return;
-    }
-    await ref.set({
-      'name': name ?? '',
-      'email': email ?? '',
-      'provider': provider ?? '',
-      'createdAt': FieldValue.serverTimestamp(),
-      'lastLoginAt': FieldValue.serverTimestamp(),
-    });
+    // 서버가 가입·로그인 시 처리하므로 할 일 없음 (Firestore 시절 users/{uid} 문서 생성 단계)
   }
 
   @override
   Future<Map<String, String>> loadAll(String uid) async {
-    final snap = await _appData(uid).get();
+    final data = await _api.get<Map<String, dynamic>>('/api/users/me/app-data');
     final result = <String, String>{};
-    for (final doc in snap.docs) {
-      final json = doc.data()['json'];
-      if (json is String) result[doc.id] = json;
-    }
+    data?.forEach((key, value) {
+      if (value is String) result[key] = value;
+    });
     return result;
   }
 
@@ -85,23 +67,15 @@ class FirestoreUserDataRemote implements UserDataRemote {
           name: 'Haruchip.UserData');
       return;
     }
-    await _appData(uid).doc(key).set({
-      'json': value,
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _api.put<void>('/api/users/me/app-data/${Uri.encodeComponent(key)}', data: {'json': value});
   }
 
   @override
-  Future<void> remove(String uid, String key) => _appData(uid).doc(key).delete();
+  Future<void> remove(String uid, String key) =>
+      _api.delete<void>('/api/users/me/app-data/${Uri.encodeComponent(key)}');
 
   @override
   Future<void> deleteAll(String uid) async {
-    final snap = await _appData(uid).get();
-    final batch = _db.batch();
-    for (final doc in snap.docs) {
-      batch.delete(doc.reference);
-    }
-    batch.delete(_userDoc(uid));
-    await batch.commit();
+    // 회원 탈퇴(DELETE /api/users/me) 시 서버가 처리한다.
   }
 }

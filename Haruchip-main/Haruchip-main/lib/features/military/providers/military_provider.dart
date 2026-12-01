@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../services/api/haruchip_api.dart';
 import '../../../services/storage/local_store.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../plan/models/plan_item.dart';
 import '../../plan/providers/plan_provider.dart'
     show dDayLabel, planItemsByCategoryProvider, planListProvider;
@@ -26,10 +27,21 @@ String generateMilitaryInviteCode() {
   return 'MIL-${part(4)}-${part(4)}';
 }
 
-/// 군대(곰신) 복무 정보 상태 — 로컬 영속화 + 출타/캘린더 연동 + 곰신 실시간 Firestore 양방향 동기화
+/// 곰신 공유방 새로고침 주기 (Firestore 실시간 리스너 대체)
+const Duration kMilitaryPollInterval = Duration(seconds: 10);
+
+/// 군대(곰신) 복무 정보 상태 — 로컬 영속화 + 출타/캘린더 연동 + 곰신 공유방 서버 양방향 동기화
+/// (2026-12-01 Firestore military_shared_rooms → 하루칩 백엔드 /api/shared-rooms 로 이전)
 class MilitaryServiceNotifier extends Notifier<MilitaryService> {
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _syncSub;
+  Timer? _syncSub;
+  Timer? _pushDebounce;
+  int? _lastVersion;
   bool _applyingRemote = false;
+
+  HaruchipApi? get _api =>
+      ref.read(currentUserProvider) == null ? null : ref.read(haruchipApiProvider);
+
+  String _path(String code) => '/api/shared-rooms/${Uri.encodeComponent(code)}';
 
   @override
   MilitaryService build() {
@@ -37,12 +49,18 @@ class MilitaryServiceNotifier extends Notifier<MilitaryService> {
     ref.onDispose(() {
       _syncSub?.cancel();
       _syncSub = null;
+      _pushDebounce?.cancel();
     });
 
     listenSelf((_, next) {
       store.writeString(_kMilitaryStoreKey, jsonEncode(next.toJson()));
-      if (!_applyingRemote) {
-        _pushToSharedRoomIfConnected(next);
+      // 서버 로그인 + 공유 연결 상태일 때만 (게스트/테스트에선 타이머도 만들지 않는다)
+      if (!_applyingRemote &&
+          _api != null &&
+          ((next.connectedPartnerCode ?? next.shareCode)?.isNotEmpty ?? false)) {
+        // 입력할 때마다 바로 보내지 않고 잠깐 모아서 한 번에 보낸다
+        _pushDebounce?.cancel();
+        _pushDebounce = Timer(const Duration(milliseconds: 800), () => _pushToSharedRoomIfConnected(next));
       }
     });
 
@@ -61,7 +79,7 @@ class MilitaryServiceNotifier extends Notifier<MilitaryService> {
     if (initial.connectedPartnerCode != null &&
         initial.connectedPartnerCode!.isNotEmpty) {
       Future.microtask(
-        () => _attachFirestoreStream(initial.connectedPartnerCode!),
+        () => _attachSyncPolling(initial.connectedPartnerCode!),
       );
     }
 
@@ -189,23 +207,47 @@ class MilitaryServiceNotifier extends Notifier<MilitaryService> {
     }
     final code = generateMilitaryInviteCode();
     state = state.copyWith(shareCode: code);
-    _pushToSharedRoom(code, state);
+    _joinThenSync(code, preferRemote: false);
     return code;
   }
 
-  /// 곰신-군인 공유 방 연결 (Firestore 실시간 Stream 양방향 바인딩)
+  /// 곰신-군인 공유 방 연결 — 상대가 이미 올린 데이터가 있으면 내 데이터로 덮어쓰지 않고 받아온다.
   Future<void> connectPartnerRoom(String rawCode) async {
     final normalized = rawCode.trim().toUpperCase();
     if (normalized.isEmpty) return;
     state = state.copyWith(connectedPartnerCode: normalized);
-    await _pushToSharedRoom(normalized, state);
-    _attachFirestoreStream(normalized);
+    await _joinThenSync(normalized, preferRemote: true);
+    _attachSyncPolling(normalized);
+  }
+
+  /// 공유방 생성/참가 후, 서버에 데이터가 있으면(preferRemote) 받아오고 없으면 내 상태를 올린다.
+  Future<void> _joinThenSync(String code, {required bool preferRemote}) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      final res = await api.post<Map<String, dynamic>>('${_path(code)}/join', data: {'type': 'MILITARY'});
+      final payload = res?['payload'];
+      if (preferRemote && payload is Map && payload.isNotEmpty) {
+        _applyRemote(Map<String, dynamic>.from(payload), code);
+        final v = res?['version'];
+        if (v is int) _lastVersion = v;
+      } else {
+        await _pushToSharedRoom(code, state);
+      }
+    } catch (_) {
+      // 오프라인 — 로컬 상태 유지
+    }
   }
 
   /// 곰신-군인 공유 연결 해제
   void disconnectPartnerRoom() {
     _syncSub?.cancel();
     _syncSub = null;
+    final code = state.connectedPartnerCode;
+    final api = _api;
+    if (code != null && api != null) {
+      api.delete<void>('${_path(code)}/members/me').catchError((_) => null);
+    }
     state = state.copyWith(clearConnectedPartnerCode: true);
   }
 
@@ -251,46 +293,58 @@ class MilitaryServiceNotifier extends Notifier<MilitaryService> {
   }
 
   Future<void> _pushToSharedRoom(String roomCode, MilitaryService data) async {
+    final api = _api;
+    if (api == null) return;
     try {
       final payload = data.toJson();
       payload['updatedAt'] = DateTime.now().toIso8601String();
-      await FirebaseFirestore.instance
-          .collection('military_shared_rooms')
-          .doc(roomCode)
-          .set(payload, SetOptions(merge: true));
+      final res = await api.put<Map<String, dynamic>>('${_path(roomCode)}/payload',
+          data: {'payload': payload, 'merge': true});
+      final v = res?['version'];
+      if (v is int) _lastVersion = v;
     } catch (_) {
       // 오프라인 또는 테스트 환경에서는 로컬 저장만 유지
     }
   }
 
-  void _attachFirestoreStream(String roomCode) {
-    _syncSub?.cancel();
+  void _applyRemote(Map<String, dynamic> data, String roomCode) {
     try {
-      _syncSub = FirebaseFirestore.instance
-          .collection('military_shared_rooms')
-          .doc(roomCode)
-          .snapshots()
-          .listen((snapshot) {
-        final data = snapshot.data();
-        if (data == null) return;
-        try {
-          final remote = MilitaryService.fromJson(data);
-          _applyingRemote = true;
-          state = remote.copyWith(
-            shareCode: state.shareCode ?? remote.shareCode,
-            connectedPartnerCode: roomCode,
-          );
-          for (final leave in remote.leaves) {
-            _upsertLeaveToCalendar(leave);
-          }
-        } catch (_) {
-        } finally {
-          _applyingRemote = false;
-        }
-      }, onError: (_) {});
+      final remote = MilitaryService.fromJson(data);
+      _applyingRemote = true;
+      state = remote.copyWith(
+        shareCode: state.shareCode ?? remote.shareCode,
+        connectedPartnerCode: roomCode,
+      );
+      for (final leave in remote.leaves) {
+        _upsertLeaveToCalendar(leave);
+      }
     } catch (_) {
-      // Firebase 미초기화 환경에서는 스트림 구독 생략
+    } finally {
+      _applyingRemote = false;
     }
+  }
+
+  /// 공유방을 주기적으로 불러와 상대가 바꾼 내용(버전이 바뀐 경우)만 반영한다.
+  void _attachSyncPolling(String roomCode) {
+    _syncSub?.cancel();
+    if (_api == null) return; // 비로그인/테스트 — 폴링 타이머를 만들지 않는다
+    Future<void> poll() async {
+      final api = _api;
+      if (api == null) return;
+      try {
+        final res = await api.get<Map<String, dynamic>>(_path(roomCode));
+        final v = res?['version'];
+        if (v is int && v == _lastVersion) return;
+        if (v is int) _lastVersion = v;
+        final payload = res?['payload'];
+        if (payload is Map && payload.isNotEmpty) {
+          _applyRemote(Map<String, dynamic>.from(payload), roomCode);
+        }
+      } catch (_) {}
+    }
+
+    poll();
+    _syncSub = Timer.periodic(kMilitaryPollInterval, (_) => poll());
   }
 }
 

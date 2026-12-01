@@ -3,7 +3,7 @@ import 'dart:developer' as developer;
 import 'local_store.dart';
 import 'user_data_remote.dart';
 
-/// 계정별로 분리된 저장소. 읽기는 동기 로컬 캐시, 쓰기는 로컬 + (로그인 상태면) Firestore.
+/// 계정별로 분리된 저장소. 읽기는 동기 로컬 캐시, 쓰기는 로컬 + (로그인 상태면) 하루칩 서버.
 ///
 /// - 로그아웃(게스트) 상태: [uid]가 null → 예전과 같은 키로 기기에만 저장.
 /// - 로그인 상태: 로컬 키를 `u.{uid}.{key}`로 분리해, 한 기기에서 계정을 바꿔도

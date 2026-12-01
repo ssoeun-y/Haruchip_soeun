@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../design_system/colors.dart';
@@ -146,8 +147,8 @@ boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 8
                     if (widget.photoUrl != null)
                       ClipRRect(
                         borderRadius: BorderRadius.circular(14),
-                        child: Image.network(
-                          widget.photoUrl!,
+                        child: Image(
+                          image: protectedNetworkImage(widget.photoUrl!),
                           width: 48,
                           height: 48,
                           fit: BoxFit.cover,

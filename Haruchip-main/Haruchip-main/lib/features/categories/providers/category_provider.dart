@@ -148,7 +148,7 @@ class CategoryListNotifier extends Notifier<List<Category>> {
     state = state.map((c) => c.id == category.id ? category : c).toList();
   }
 
-  /// 카테고리 고유 색상 및 라벨 배경 채우기 옵션 즉시 변경 (로컬 + Firestore 자동 동기화)
+  /// 카테고리 고유 색상 및 라벨 배경 채우기 옵션 즉시 변경 (로컬 + 서버 자동 동기화)
   void updateCategoryColor({
     required String categoryKey,
     String? id,

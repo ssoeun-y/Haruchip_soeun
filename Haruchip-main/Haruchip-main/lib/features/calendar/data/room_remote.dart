@@ -1,29 +1,34 @@
 import 'dart:async';
-import 'dart:math';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../services/api/haruchip_api.dart';
+import '../../../services/auth/auth_service.dart';
 import '../models/schedule_room.dart';
 
-/// 모임방 Firestore 동기화 (CLAUDE.md §4 scheduleRooms / inviteCodes).
+/// 모임방 서버 동기화 — 하루칩 백엔드 `/api/rooms` (2026-12-01 Firestore 에서 이전).
 ///
-/// 구조
 /// ```
-/// scheduleRooms/{roomId}                name, description, categoryTag, hostUid,
-///                                       memberUids[], confirmedDate, inviteCode, createdAt
-///   members/{uid}                       uid, name, icon, colorHex, isHost, joinedWithCode
-///   availability/{uid}                  dates: { "YYYY-MM-DD": [ {start,end}, ... ] }  ([] = 하루 종일)
-///   comments/{id}                       확정 모임 댓글
-///   events/{id}                         공유 캘린더 일정
-/// inviteCodes/{code}                    roomId, createdBy, expiresAt (다회용, 7일)
+/// GET    /api/rooms                              내가 멤버인 방 전체 (멤버·가능일·댓글·일정 포함)
+/// POST   /api/rooms                              방 만들기 (초대코드 자동 발급, 7일)
+/// POST   /api/rooms/join                         초대코드로 참가
+/// POST   /api/rooms/{id}/invite-code             초대코드 재발급 (방장/부방장)
+/// PUT    /api/rooms/{id}/availability/me         내 가능 날짜
+/// PUT    /api/rooms/{id}/confirmed-date          날짜 확정 (방장/부방장)
+/// PATCH  /api/rooms/{id}/members/me              방 안 내 프로필
+/// PATCH  /api/rooms/{id}                         공통 색상 (방장/부방장)
+/// POST   /api/rooms/{id}/comments                확정 댓글
+/// POST   /api/rooms/{id}/events  / DELETE …/{eid} 공유 캘린더 일정
+/// DELETE /api/rooms/{id}/members/{uid}          멤버 내보내기 (방장·부방장)
+/// POST   /api/rooms/{id}/host                   방장 위임 (방장)
+/// PUT    /api/rooms/{id}/members/{uid}/role     부방장 지정·해제 (방장)
+/// DELETE /api/rooms/{id}/invite-code            초대코드 즉시 폐기 (방장·부방장)
 /// ```
-/// 접근 제어는 `firestore.rules`가 한다 — 이 클래스는 규칙이 허용하는
-/// 순서(같은 batch로 방+멤버+코드 생성, 코드 확인 후 본인만 멤버 추가)로만 쓴다.
-/// 공지/투표/정산은 아직 기기 로컬 상태로 남아 있다(다음 단계).
+/// 접근 제어는 서버가 한다(멤버만 조회·쓰기, 방 설정은 방장/부방장만) — 예전 firestore.rules 역할.
+/// 실시간 리스너 대신 [kRoomPollInterval] 마다 다시 불러오고, 쓰기 직후에는 즉시 새로고침한다.
+/// 공지/투표/정산은 아직 기기 로컬 상태(다음 단계).
 
-/// 로그인한 사용자 (Firebase Auth에서 필요한 값만).
+/// 로그인한 사용자 (필요한 값만).
 class RoomUser {
   const RoomUser({required this.uid, required this.displayName});
 
@@ -33,135 +38,42 @@ class RoomUser {
 
 enum JoinRoomResult { joined, alreadyMember, notFound, expired, failed }
 
-/// 초대코드 유효 기간 (CLAUDE.md 2026-10 결정).
+/// 초대코드 유효 기간 (CLAUDE.md 2026-10 결정, 서버에서 강제).
 const Duration kInviteCodeLifetime = Duration(days: 7);
 
-class FirestoreRoomRemote {
-  FirestoreRoomRemote(this._db, {required this.authChanges});
+/// 방 목록 새로고침 주기 (Firestore 실시간 리스너 대체)
+const Duration kRoomPollInterval = Duration(seconds: 5);
 
-  final FirebaseFirestore _db;
+/// 모임방 원격 저장소 인터페이스 — 앱은 [ApiRoomRemote], 테스트는 가짜 구현을 주입한다.
+abstract class RoomRemote {
+  /// 로그인 상태 스트림.
+  Stream<RoomUser?> get authChanges;
 
-  /// 로그인 상태 스트림 (앱: FirebaseAuth, 테스트: 직접 주입).
-  final Stream<RoomUser?> authChanges;
-
-  CollectionReference<Map<String, dynamic>> get _rooms => _db.collection('scheduleRooms');
-  CollectionReference<Map<String, dynamic>> get _codes => _db.collection('inviteCodes');
-
-  static String newInviteCode() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final random = Random.secure();
-    return 'HC-${List.generate(6, (_) => chars[random.nextInt(chars.length)]).join()}';
-  }
-
-  /// 방 만들기: 방 + 방장 멤버 문서 + 초대코드를 한 batch로 쓴다.
   Future<ScheduleRoom> createRoom({
     required RoomUser user,
     required String name,
     String? description,
     String categoryTag = '모임',
     required RoomMember host,
-  }) async {
-    final roomRef = _rooms.doc();
-    final code = newInviteCode();
-    final hostMember = host.copyWith(isHost: true);
-    final batch = _db.batch()
-      ..set(roomRef, {
-        'name': name,
-        'description': description,
-        'categoryTag': categoryTag,
-        'hostUid': user.uid,
-        'memberUids': [user.uid],
-        'confirmedDate': null,
-        'inviteCode': code,
-        'createdAt': FieldValue.serverTimestamp(),
-      })
-      ..set(roomRef.collection('members').doc(user.uid), _memberJson(hostMember, user.uid))
-      ..set(_codes.doc(code), {
-        'roomId': roomRef.id,
-        'createdBy': user.uid,
-        'expiresAt': Timestamp.fromDate(DateTime.now().add(kInviteCodeLifetime)),
-      });
-    await batch.commit();
-    return ScheduleRoom(
-      id: roomRef.id,
-      name: name,
-      description: description,
-      categoryTag: categoryTag,
-      inviteCode: code,
-      members: [hostMember.copyWith(uid: user.uid)],
-      dates: const {},
-    );
-  }
+  });
 
-  /// 방장이 초대코드를 새로 발급 (7일 연장 효과).
-  Future<String> reissueInviteCode({required RoomUser user, required String roomId}) async {
-    final code = newInviteCode();
-    final batch = _db.batch()
-      ..set(_codes.doc(code), {
-        'roomId': roomId,
-        'createdBy': user.uid,
-        'expiresAt': Timestamp.fromDate(DateTime.now().add(kInviteCodeLifetime)),
-      })
-      ..update(_rooms.doc(roomId), {'inviteCode': code});
-    await batch.commit();
-    return code;
-  }
+  Future<String> reissueInviteCode({required RoomUser user, required String roomId});
 
-  /// 초대코드로 참가: 코드 확인 → 본인 멤버 문서 + memberUids에 본인 추가.
   Future<JoinRoomResult> joinWithCode({
     required RoomUser user,
     required String rawCode,
     required RoomMember me,
-  }) async {
-    final code = rawCode.trim().toUpperCase();
-    if (code.isEmpty) return JoinRoomResult.notFound;
-    final codeSnap = await _codes.doc(code).get();
-    final data = codeSnap.data();
-    if (!codeSnap.exists || data == null) return JoinRoomResult.notFound;
-    final expiresAt = (data['expiresAt'] as Timestamp?)?.toDate();
-    if (expiresAt == null || expiresAt.isBefore(DateTime.now())) return JoinRoomResult.expired;
-    final roomId = data['roomId'] as String;
-    final roomRef = _rooms.doc(roomId);
+  });
 
-    // 이미 멤버면 방 문서를 읽을 수 있다 (멤버가 아니면 규칙상 읽기 거부 → 그대로 진행).
-    try {
-      final roomSnap = await roomRef.get();
-      final uids = (roomSnap.data()?['memberUids'] as List?)?.cast<String>() ?? const [];
-      if (uids.contains(user.uid)) return JoinRoomResult.alreadyMember;
-    } on FirebaseException catch (e) {
-      if (e.code != 'permission-denied') rethrow;
-    }
+  Future<void> setMyAvailability({required String roomId, required String uid, required Set<String> dates});
 
-    final memberJson = _memberJson(me.copyWith(isHost: false), user.uid)..['joinedWithCode'] = code;
-    final batch = _db.batch()
-      ..set(roomRef.collection('members').doc(user.uid), memberJson)
-      ..update(roomRef, {'memberUids': FieldValue.arrayUnion([user.uid])});
-    await batch.commit();
-    return JoinRoomResult.joined;
-  }
+  Future<void> confirmDate({required String roomId, required String date});
 
-  Future<void> setMyAvailability({required String roomId, required String uid, required Set<String> dates}) {
-    return _rooms.doc(roomId).collection('availability').doc(uid).set({
-      'dates': {for (final d in dates) d: <Map<String, String>>[]},
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
-  }
+  Future<void> addMeetingComment({required String roomId, required NoticeComment comment});
 
-  Future<void> confirmDate({required String roomId, required String date}) {
-    return _rooms.doc(roomId).update({'confirmedDate': date});
-  }
+  Future<void> addEvent({required String roomId, required RoomSharedEvent event});
 
-  Future<void> addMeetingComment({required String roomId, required NoticeComment comment}) {
-    return _rooms.doc(roomId).collection('comments').doc(comment.id).set(comment.toJson());
-  }
-
-  Future<void> addEvent({required String roomId, required RoomSharedEvent event}) {
-    return _rooms.doc(roomId).collection('events').doc(event.id).set(event.toJson());
-  }
-
-  Future<void> removeEvent({required String roomId, required String eventId}) {
-    return _rooms.doc(roomId).collection('events').doc(eventId).delete();
-  }
+  Future<void> removeEvent({required String roomId, required String eventId});
 
   Future<void> updateMyMember({
     required String roomId,
@@ -169,142 +81,262 @@ class FirestoreRoomRemote {
     String? name,
     String? icon,
     String? colorHex,
-  }) {
-    return _rooms.doc(roomId).collection('members').doc(uid).update({
+  });
+
+  Future<void> setSharedEventColor({required String roomId, required String colorHex});
+
+  /// 멤버 내보내기 (방장·부방장) / 방장 위임 (방장) / 부방장 지정·해제 (방장) / 초대코드 즉시 폐기
+  Future<void> kickMember({required String roomId, required String uid});
+
+  Future<void> transferHost({required String roomId, required String newHostUid});
+
+  Future<void> setMemberRole({required String roomId, required String uid, required bool coHost});
+
+  Future<void> revokeInviteCode({required String roomId});
+
+  Stream<List<ScheduleRoom>> watchMyRooms(String uid);
+}
+
+class ApiRoomRemote implements RoomRemote {
+  ApiRoomRemote(this._api, {required this.authChanges, this.pollInterval = kRoomPollInterval});
+
+  final HaruchipApi _api;
+  final Duration pollInterval;
+
+  @override
+  final Stream<RoomUser?> authChanges;
+
+  /// 쓰기 직후 구독 중인 목록을 바로 새로고침하기 위한 신호
+  final StreamController<void> _refresh = StreamController<void>.broadcast();
+
+  void _changed() => _refresh.add(null);
+
+  static Map<String, dynamic> _memberBody(RoomMember m) => {
+        'name': m.name.trim().isEmpty ? '멤버' : m.name.trim(),
+        'icon': m.icon,
+        'colorHex': m.colorHex,
+      };
+
+  @override
+  Future<ScheduleRoom> createRoom({
+    required RoomUser user,
+    required String name,
+    String? description,
+    String categoryTag = '모임',
+    required RoomMember host,
+  }) async {
+    final res = await _api.post<Map<String, dynamic>>('/api/rooms', data: {
+      'name': name,
+      'description': description,
+      'categoryTag': categoryTag,
+      'member': _memberBody(host),
+    });
+    _changed();
+    return roomFromJson(res!);
+  }
+
+  @override
+  Future<String> reissueInviteCode({required RoomUser user, required String roomId}) async {
+    final res = await _api.post<Map<String, dynamic>>('/api/rooms/$roomId/invite-code');
+    _changed();
+    return res!['inviteCode'] as String;
+  }
+
+  @override
+  Future<JoinRoomResult> joinWithCode({
+    required RoomUser user,
+    required String rawCode,
+    required RoomMember me,
+  }) async {
+    final code = rawCode.trim().toUpperCase();
+    if (code.isEmpty) return JoinRoomResult.notFound;
+    final res = await _api.post<Map<String, dynamic>>('/api/rooms/join', data: {
+      'code': code,
+      'member': _memberBody(me),
+    });
+    _changed();
+    return switch (res?['result']) {
+      'joined' => JoinRoomResult.joined,
+      'alreadyMember' => JoinRoomResult.alreadyMember,
+      'notFound' => JoinRoomResult.notFound,
+      'expired' => JoinRoomResult.expired,
+      _ => JoinRoomResult.failed,
+    };
+  }
+
+  @override
+  Future<void> setMyAvailability({required String roomId, required String uid, required Set<String> dates}) async {
+    await _api.put<void>('/api/rooms/$roomId/availability/me', data: {
+      'dates': {for (final d in dates) d: <Map<String, String>>[]},
+    });
+    _changed();
+  }
+
+  @override
+  Future<void> confirmDate({required String roomId, required String date}) async {
+    await _api.put<void>('/api/rooms/$roomId/confirmed-date', data: {'date': date});
+    _changed();
+  }
+
+  @override
+  Future<void> addMeetingComment({required String roomId, required NoticeComment comment}) async {
+    await _api.post<void>('/api/rooms/$roomId/comments', data: {'id': comment.id, 'content': comment.content});
+    _changed();
+  }
+
+  @override
+  Future<void> addEvent({required String roomId, required RoomSharedEvent event}) async {
+    await _api.post<void>('/api/rooms/$roomId/events', data: {
+      'id': event.id,
+      'title': event.title,
+      'date': event.date.toIso8601String(),
+      if (event.endDate != null) 'endDate': event.endDate!.toIso8601String(),
+      if (!event.isAllDay && event.time != null) 'time': event.time,
+      'isAllDay': event.isAllDay,
+      'location': event.location,
+      'memo': event.memo,
+      'participantUids': event.participantUids,
+      'isSharedGroupEvent': event.isSharedGroupEvent,
+    });
+    _changed();
+  }
+
+  @override
+  Future<void> removeEvent({required String roomId, required String eventId}) async {
+    await _api.delete<void>('/api/rooms/$roomId/events/$eventId');
+    _changed();
+  }
+
+  @override
+  Future<void> updateMyMember({
+    required String roomId,
+    required String uid,
+    String? name,
+    String? icon,
+    String? colorHex,
+  }) async {
+    await _api.patch<void>('/api/rooms/$roomId/members/me', data: {
       if (name != null) 'name': name,
       if (icon != null) 'icon': icon,
       if (colorHex != null) 'colorHex': colorHex,
     });
+    _changed();
   }
 
-  /// 내가 멤버인 방들을 실시간으로 — 방 문서 + 하위 컬렉션 4개를 묶어
-  /// [ScheduleRoom]으로 내보낸다.
+  @override
+  Future<void> setSharedEventColor({required String roomId, required String colorHex}) async {
+    await _api.patch<void>('/api/rooms/$roomId', data: {'sharedEventColorHex': colorHex});
+    _changed();
+  }
+
+  @override
+  Future<void> kickMember({required String roomId, required String uid}) async {
+    await _api.delete<void>('/api/rooms/$roomId/members/$uid');
+    _changed();
+  }
+
+  @override
+  Future<void> transferHost({required String roomId, required String newHostUid}) async {
+    await _api.post<void>('/api/rooms/$roomId/host', data: {'newHostUid': newHostUid});
+    _changed();
+  }
+
+  @override
+  Future<void> setMemberRole({required String roomId, required String uid, required bool coHost}) async {
+    await _api.put<void>('/api/rooms/$roomId/members/$uid/role', data: {'role': coHost ? 'SUB_HOST' : 'MEMBER'});
+    _changed();
+  }
+
+  @override
+  Future<void> revokeInviteCode({required String roomId}) async {
+    await _api.delete<void>('/api/rooms/$roomId/invite-code');
+    _changed();
+  }
+
+  /// 내가 멤버인 방 목록 — 구독 즉시 1회 + [pollInterval] 마다 + 쓰기 직후 다시 불러온다.
+  @override
   Stream<List<ScheduleRoom>> watchMyRooms(String uid) {
-    final controller = StreamController<List<ScheduleRoom>>();
-    final parts = <String, _RoomParts>{};
-    final roomSubs = <String, List<StreamSubscription<dynamic>>>{};
-    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? listSub;
+    late final StreamController<List<ScheduleRoom>> controller;
+    Timer? timer;
+    StreamSubscription<void>? refreshSub;
+    var loading = false;
 
-    void emit() {
-      if (controller.isClosed) return;
-      final rooms = parts.values.where((p) => p.room != null).map((p) => p.build()).toList()
-        ..sort((a, b) => a.name.compareTo(b.name));
-      controller.add(rooms);
-    }
-
-    void onError(Object e) {
-      if (!controller.isClosed) controller.addError(e);
-    }
-
-    void watchRoom(String roomId) {
-      final p = parts.putIfAbsent(roomId, () => _RoomParts(roomId));
-      final ref = _rooms.doc(roomId);
-      roomSubs[roomId] = [
-        ref.collection('members').snapshots().listen((s) {
-          p.members = s.docs.map((d) => _memberFromJson(d.data(), d.id)).toList();
-          emit();
-        }, onError: onError),
-        ref.collection('availability').snapshots().listen((s) {
-          p.availability = {
-            for (final d in s.docs) d.id: ((d.data()['dates'] as Map?) ?? const {}).keys.cast<String>().toSet(),
-          };
-          emit();
-        }, onError: onError),
-        ref.collection('comments').orderBy('createdAt').snapshots().listen((s) {
-          p.comments = s.docs.map((d) => NoticeComment.fromJson(d.data())).toList();
-          emit();
-        }, onError: onError),
-        ref.collection('events').snapshots().listen((s) {
-          p.events = s.docs.map((d) => RoomSharedEvent.fromJson(d.data())).toList();
-          emit();
-        }, onError: onError),
-      ];
-    }
-
-    void unwatchRoom(String roomId) {
-      for (final s in roomSubs.remove(roomId) ?? const <StreamSubscription<dynamic>>[]) {
-        s.cancel();
-      }
-      parts.remove(roomId);
-    }
-
-    controller.onListen = () {
-      listSub = _rooms.where('memberUids', arrayContains: uid).snapshots().listen((snap) {
-        final ids = snap.docs.map((d) => d.id).toSet();
-        for (final gone in parts.keys.where((k) => !ids.contains(k)).toList()) {
-          unwatchRoom(gone);
+    Future<void> load() async {
+      if (loading || controller.isClosed) return;
+      loading = true;
+      try {
+        final list = await _api.get<List<dynamic>>('/api/rooms');
+        if (!controller.isClosed) {
+          final rooms = (list ?? const [])
+              .whereType<Map>()
+              .map((m) => roomFromJson(Map<String, dynamic>.from(m)))
+              .toList()
+            ..sort((a, b) => a.name.compareTo(b.name));
+          controller.add(rooms);
         }
-        for (final d in snap.docs) {
-          if (!roomSubs.containsKey(d.id)) watchRoom(d.id);
-          parts[d.id]!.room = d.data();
-        }
-        emit();
-      }, onError: onError);
-    };
-    controller.onCancel = () async {
-      await listSub?.cancel();
-      for (final id in roomSubs.keys.toList()) {
-        unwatchRoom(id);
+      } catch (e) {
+        if (!controller.isClosed) controller.addError(e);
+      } finally {
+        loading = false;
       }
-    };
+    }
+
+    controller = StreamController<List<ScheduleRoom>>(
+      onListen: () {
+        load();
+        timer = Timer.periodic(pollInterval, (_) => load());
+        refreshSub = _refresh.stream.listen((_) => load());
+      },
+      onCancel: () async {
+        timer?.cancel();
+        await refreshSub?.cancel();
+      },
+    );
     return controller.stream;
   }
 
-  static Map<String, dynamic> _memberJson(RoomMember m, String uid) => {
-        'uid': uid,
-        'name': m.name,
-        'icon': m.icon,
-        'colorHex': m.colorHex,
-        'isHost': m.isHost,
-      };
-
-  static RoomMember _memberFromJson(Map<String, dynamic> j, String id) => RoomMember(
-        uid: j['uid'] as String? ?? id,
-        name: j['name'] as String? ?? '멤버',
-        icon: j['icon'] as String? ?? '🙂',
-        colorHex: j['colorHex'] as String? ?? '#DFE7FD',
-        isHost: j['isHost'] as bool? ?? false,
-      );
-}
-
-class _RoomParts {
-  _RoomParts(this.id);
-
-  final String id;
-  Map<String, dynamic>? room;
-  List<RoomMember> members = const [];
-  Map<String, Set<String>> availability = const {};
-  List<NoticeComment> comments = const [];
-  List<RoomSharedEvent> events = const [];
-
-  ScheduleRoom build() {
-    final r = room!;
+  /// 서버 RoomResponse JSON → [ScheduleRoom]
+  static ScheduleRoom roomFromJson(Map<String, dynamic> j) {
+    final members = ((j['members'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => RoomMember(
+              uid: m['uid'] as String? ?? '',
+              name: m['name'] as String? ?? '멤버',
+              icon: m['icon'] as String? ?? '🙂',
+              colorHex: m['colorHex'] as String? ?? '#DFE7FD',
+              isHost: m['isHost'] as bool? ?? false,
+              isCoHost: m['isCoHost'] as bool? ?? false,
+            ))
+        .toList();
     final dates = <String, List<String>>{};
-    availability.forEach((uid, ds) {
-      for (final d in ds) {
-        dates.putIfAbsent(d, () => []).add(uid);
-      }
+    ((j['dates'] as Map?) ?? const {}).forEach((k, v) {
+      dates[k.toString()] = ((v as List?) ?? const []).map((e) => e.toString()).toList();
     });
-    // 호스트가 맨 앞
-    final sortedMembers = [...members]..sort((a, b) => (b.isHost ? 1 : 0) - (a.isHost ? 1 : 0));
     return ScheduleRoom(
-      id: id,
-      name: r['name'] as String? ?? '모임',
-      description: r['description'] as String?,
-      categoryTag: r['categoryTag'] as String? ?? '모임',
-      inviteCode: r['inviteCode'] as String? ?? '',
-      members: sortedMembers,
+      id: j['id'] as String,
+      name: j['name'] as String? ?? '모임',
+      description: j['description'] as String?,
+      categoryTag: j['categoryTag'] as String? ?? '모임',
+      inviteCode: j['inviteCode'] as String? ?? '',
+      sharedEventColorHex: j['sharedEventColorHex'] as String? ?? '#FFE699',
+      members: members,
       dates: dates,
-      confirmedDate: r['confirmedDate'] as String?,
-      events: events,
-      meetingComments: comments,
+      confirmedDate: j['confirmedDate'] as String?,
+      events: ((j['events'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => RoomSharedEvent.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      meetingComments: ((j['meetingComments'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((c) => NoticeComment.fromJson(Map<String, dynamic>.from(c)))
+          .toList(),
     );
   }
 }
 
-/// 앱에서만 [FirestoreRoomRemote]로 override된다 (main.dart). 기본값 null =
+/// 앱에서만 [ApiRoomRemote]로 override된다 (main.dart). 기본값 null =
 /// 기존처럼 기기 안 목업 데이터로 동작 — 테스트/오프라인 개발용.
-final roomRemoteProvider = Provider<FirestoreRoomRemote?>((ref) => null);
+final roomRemoteProvider = Provider<RoomRemote?>((ref) => null);
 
 /// 로그인한 사용자. 원격 동기화가 꺼져 있으면 항상 null.
 final roomAuthUserProvider = StreamProvider<RoomUser?>((ref) {
@@ -316,9 +348,9 @@ final roomAuthUserProvider = StreamProvider<RoomUser?>((ref) {
 /// 모임방 동기화 중 마지막 오류 (화면에서 스낵바로 보여준다).
 final roomSyncErrorProvider = StateProvider<String?>((ref) => null);
 
-/// 앱에서 쓰는 FirebaseAuth → [RoomUser] 스트림.
-Stream<RoomUser?> firebaseRoomUserChanges() {
-  return fb_auth.FirebaseAuth.instance.authStateChanges().map((u) => u == null
+/// 앱에서 쓰는 하루칩 로그인 → [RoomUser] 스트림.
+Stream<RoomUser?> backendRoomUserChanges() {
+  return AuthService.instance.authStateChanges.map((u) => u == null
       ? null
-      : RoomUser(uid: u.uid, displayName: (u.displayName?.trim().isNotEmpty ?? false) ? u.displayName!.trim() : '나'));
+      : RoomUser(uid: u.id, displayName: u.nickname.trim().isNotEmpty ? u.nickname.trim() : '나'));
 }

@@ -8,7 +8,7 @@ import 'local_store.dart';
 import 'user_data_remote.dart';
 import 'user_scoped_local_store.dart';
 
-/// 로그인한 사용자 인증 식별 브리지 (Firebase Auth/테스트 주입 → `AppUser` 변환용).
+/// 로그인한 사용자 인증 식별 브리지 (하루칩 서버 세션/테스트 주입 → `AppUser` 변환용).
 class AuthIdentity {
   const AuthIdentity({
     required this.uid,
@@ -17,7 +17,22 @@ class AuthIdentity {
     this.provider,
     this.profileImageUrl,
     this.createdAt,
+    this.serverUser,
   });
+
+  /// 서버가 내려준 사용자로 만든다 — 닉네임·태그 등 서버 값을 그대로 쓴다.
+  factory AuthIdentity.fromAppUser(AppUser user) => AuthIdentity(
+        uid: user.id,
+        name: user.nickname,
+        email: user.email,
+        provider: user.provider,
+        profileImageUrl: user.profileImageUrl,
+        createdAt: user.createdAt,
+        serverUser: user,
+      );
+
+  /// 서버 응답 원본 (있으면 [toAppUser] 가 그대로 돌려준다)
+  final AppUser? serverUser;
 
   final String uid;
   final String? name;
@@ -31,6 +46,8 @@ class AuthIdentity {
     String? tag,
     DateTime? marketingAgreedAt,
   }) {
+    final server = serverUser;
+    if (server != null) return server;
     final trimmedName = name?.trim();
     return AppUser(
       id: uid,
@@ -78,7 +95,7 @@ final userSessionProvider =
 
 /// 로그인 상태 변화에 따라 "데이터를 어느 계정 기준으로 읽고 쓸지"를 바꾼다.
 ///
-/// 로그인 → 서버(`users/{uid}/appData`)에서 저장된 데이터를 내려받아 계정별 로컬
+/// 로그인 → 서버(`/api/users/me/app-data`)에서 저장된 데이터를 내려받아 계정별 로컬
 /// 캐시에 채운 뒤 [state]를 바꾼다. 이 값을 보는 [localStoreProvider]가 새로 만들어지면서
 /// 카테고리·일정·휴지통 Provider가 저장된 데이터로 다시 그려진다.
 /// 로그아웃 → 게스트 범위로 돌아가 이전 계정 데이터가 화면에 남지 않는다.
@@ -93,7 +110,7 @@ class UserSessionNotifier extends Notifier<UserSession> {
     return const UserSession();
   }
 
-  /// 로그인 상태 스트림을 구독한다 (앱: FirebaseAuth, 테스트: 직접 주입).
+  /// 로그인 상태 스트림을 구독한다 (앱: AuthService.authStateChanges, 테스트: 직접 주입).
   void start(Stream<AuthIdentity?> authChanges) {
     _sub?.cancel();
     _sub = authChanges.listen(onAuthChanged);
@@ -110,7 +127,11 @@ class UserSessionNotifier extends Notifier<UserSession> {
       state = const UserSession();
       return;
     }
-    if (state.uid == user.uid && state.ready) return;
+    if (state.uid == user.uid && state.ready) {
+      // 같은 계정의 프로필 갱신(닉네임 변경 등)은 데이터 재다운로드 없이 사용자 정보만 바꾼다
+      state = UserSession(uid: user.uid, currentUser: user.toAppUser());
+      return;
+    }
     _ready = Completer<void>();
     var hydrated = true;
     try {

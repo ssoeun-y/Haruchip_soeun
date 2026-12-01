@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/icons/haruchip_icon_viewer.dart';
@@ -52,8 +53,8 @@ class GenericCategoryDashboardCard extends StatelessWidget {
           if (category.backgroundImageUrl != null) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(16),
-              child: Image.network(
-                category.backgroundImageUrl!,
+              child: Image(
+                image: protectedNetworkImage(category.backgroundImageUrl!),
                 height: 80,
                 width: double.infinity,
                 fit: BoxFit.cover,

@@ -1,3 +1,4 @@
+import '../../services/api/protected_image.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -126,8 +127,8 @@ Widget buildUserImage(
     if (trimmed.startsWith('http://') ||
         trimmed.startsWith('https://') ||
         trimmed.startsWith('blob:')) {
-      return Image.network(
-        trimmed,
+      return Image(
+        image: protectedNetworkImage(trimmed),
         fit: fit,
         width: width,
         height: height,
@@ -197,7 +198,7 @@ ImageProvider<Object>? resolveSafeImageProvider(dynamic imageData) {
     if (trimmed.startsWith('http://') ||
         trimmed.startsWith('https://') ||
         trimmed.startsWith('blob:')) {
-      return NetworkImage(trimmed);
+      return protectedNetworkImage(trimmed);
     }
 
     if (trimmed.startsWith('assets/')) {

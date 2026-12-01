@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'dart:io';
 import 'dart:ui';
 
@@ -129,8 +130,8 @@ class _FandomMiniAlbumWidgetState extends State<FandomMiniAlbumWidget> {
 
   Widget _buildPhotoView(String path) {
     if (path.startsWith('http://') || path.startsWith('https://')) {
-      return Image.network(
-        path,
+      return Image(
+        image: protectedNetworkImage(path),
         fit: BoxFit.cover,
         width: double.infinity,
         height: double.infinity,

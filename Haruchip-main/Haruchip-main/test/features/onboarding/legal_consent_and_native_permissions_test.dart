@@ -1,7 +1,9 @@
 import 'dart:io';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +15,8 @@ import 'package:haruchip/features/onboarding/providers/legal_consent_provider.da
 import 'package:haruchip/features/onboarding/screens/app_permission_screen.dart';
 import 'package:haruchip/features/onboarding/screens/calendar_integration_screen.dart';
 import 'package:haruchip/features/onboarding/screens/legal_consent_screen.dart';
+import 'package:haruchip/services/api/haruchip_api.dart';
+import 'package:haruchip/services/api/token_store.dart';
 
 class _FakePermissionAdapter implements NativePermissionAdapter {
   _FakePermissionAdapter(this.outcomes);
@@ -39,12 +43,35 @@ class _FakePermissionAdapter implements NativePermissionAdapter {
   }
 }
 
+/// 서버(`PUT /api/users/me/consent`)로 나간 요청을 기록하는 가짜 HTTP 어댑터
+class _RecordingAdapter implements HttpClientAdapter {
+  final requests = <RequestOptions>[];
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    requests.add(o);
+    return ResponseBody.fromString(jsonEncode({'id': '1', 'requiredTermsAgreed': true}), 200, headers: {
+      Headers.contentTypeHeader: [Headers.jsonContentType],
+    });
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
 void main() {
   group('Legal Compliance, Native OS Permissions & OAuth 2.0 Calendar Tests', () {
     testWidgets(
-      '1. 법적 약관 동의 화면: 필수 2종 미동의 시 버튼 비활성화, 전문 모달, 마케팅 동의 토스트 & Firestore Timestamp 로깅',
+      '1. 법적 약관 동의 화면: 필수 2종 미동의 시 버튼 비활성화, 전문 모달, 마케팅 동의 토스트 & 서버 동의 기록',
       (tester) async {
-        final fakeDb = FakeFirebaseFirestore();
+        final adapter = _RecordingAdapter();
+        final tokens = InMemoryTokenStore();
+        await tokens.save(access: 'access-legal-1', refresh: 'refresh-legal-1');
+        final api = HaruchipApi(
+          tokens: tokens,
+          dio: Dio(BaseOptions(baseUrl: 'http://fake', contentType: Headers.jsonContentType))
+            ..httpClientAdapter = adapter,
+        );
         final container = ProviderContainer();
         addTearDown(container.dispose);
 
@@ -101,16 +128,20 @@ void main() {
             LegalConsentState.formatMarketingConsentToast(DateTime.now());
         expect(find.text(expectedToast), findsOneWidget);
 
-        // Firestore marketingAgreedAt: Timestamp 법적 로깅 검증
-        await container
+        // 서버 동의 기록 검증 — 동의 시각은 서버가 남기고, 클라이언트는 동의 항목만 보낸다
+        final marketingAt = await tester.runAsync(() => container
             .read(legalConsentProvider.notifier)
-            .commitConsentToDatabase(
-              firestoreOverride: fakeDb,
-              uidOverride: 'user-legal-1',
-            );
-        final doc = await fakeDb.collection('users').doc('user-legal-1').get();
-        expect(doc.data()?['marketingAgreed'], isTrue);
-        expect(doc.data()?['marketingAgreedAt'], isA<Timestamp>());
+            .commitConsentToDatabase(apiOverride: api));
+        expect(marketingAt, isNotNull);
+        final sent = adapter.requests.single;
+        expect(sent.method, 'PUT');
+        expect(sent.path, '/api/users/me/consent');
+        expect(sent.headers['Authorization'], 'Bearer access-legal-1');
+        expect(sent.data, {
+          'serviceTermsAgreed': true,
+          'privacyPolicyAgreed': true,
+          'marketingAgreed': true,
+        });
 
         // 스낵바가 사라진 뒤 제출 버튼 탭 -> 다음 단계 진행
         await tester.pump(const Duration(seconds: 3));

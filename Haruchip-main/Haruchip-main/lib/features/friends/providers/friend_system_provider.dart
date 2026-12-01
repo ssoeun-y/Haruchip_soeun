@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/security/input_sanitizer.dart';
+import '../../../services/api/haruchip_api.dart';
+import '../../../services/auth/auth_service.dart';
 import '../../../services/storage/local_store.dart';
 import '../../../services/storage/user_session.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -54,12 +55,33 @@ const List<AppUser> kDiscoverableSampleUsers = [
   ),
 ];
 
-/// 배틀태그(`닉네임#TAG`) 친구 관리 & 커플·군대·결혼 1:1 실시간 파트너 동기화 Notifier
+/// 커플·군대·결혼 파트너 공유방 새로고침 주기 (Firestore 실시간 리스너 대체)
+const Duration kPartnerPollInterval = Duration(seconds: 10);
+
+/// 서버 사용자 ID 는 숫자 문자열 — 로컬 샘플 사용자(`user_soyoung_7f2k` 등)는 서버 호출 대상이 아니다.
+bool _isServerUserId(String id) => RegExp(r'^\d{1,19}$').hasMatch(id);
+
+/// 배틀태그(`닉네임#TAG`) 친구 관리 & 커플·군대·결혼 1:1 파트너 동기화 Notifier
 ///
 /// 모든 친구/요청/차단/별명 상태는 단일 `List<FriendRelationship>` 리스트를 통해 관리한다.
+/// 로그인 상태면 하루칩 백엔드(`/api/friends`, `/api/users/search`, `/api/shared-rooms`)와 동기화한다
+/// (2026-12-01 Firestore 에서 이전). 화면은 즉시(낙관적) 바뀌고, 서버 호출은 뒤에서 처리된다.
 class FriendSystemNotifier extends Notifier<FriendSystemState> {
-  final Map<String, StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>
-      _partnerSubs = {};
+  final Map<String, Timer> _partnerSubs = {};
+  final Map<String, int> _partnerVersions = {};
+
+  HaruchipApi? get _api => ref.read(haruchipApiProvider);
+
+  /// 서버 호출 (실패해도 앱 흐름은 계속 — 로컬 상태 유지)
+  Future<T?> _server<T>(Future<T?> Function(HaruchipApi api) call) async {
+    final api = _api;
+    if (api == null || ref.read(currentUserProvider) == null) return null;
+    try {
+      return await call(api);
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   FriendSystemState build() {
@@ -68,8 +90,8 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
     final sessionUser = ref.watch(userSessionProvider).currentUser;
 
     ref.onDispose(() {
-      for (final sub in _partnerSubs.values) {
-        sub.cancel();
+      for (final t in _partnerSubs.values) {
+        t.cancel();
       }
       _partnerSubs.clear();
     });
@@ -81,40 +103,45 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
     final raw = store.readString(_kFriendSystemStoreKey);
     if (raw != null && raw.isNotEmpty) {
       try {
-        final restored = FriendSystemState.fromJson(
+        var restored = FriendSystemState.fromJson(
           Map<String, dynamic>.from(jsonDecode(raw) as Map),
         );
+        // 로그인 계정이 바뀌었거나 서버 값이 있으면 내 프로필(id·닉네임·태그)은 서버 기준
+        final server = sessionUser ?? authUser;
+        if (server != null) {
+          restored = restored.copyWith(
+            myProfile: restored.myProfile.copyWith(
+              id: server.id,
+              email: server.email,
+              provider: server.provider,
+              nickname: server.nickname,
+              tag: server.tag,
+              avatarIcon: server.avatarIcon,
+              profileImageUrl: server.profileImageUrl ?? restored.myProfile.profileImageUrl,
+            ),
+          );
+        }
         for (final entry in restored.partnerLinks.entries) {
           Future.microtask(
             () => _attachPartnerSyncStream(entry.key, entry.value.roomId),
           );
         }
+        Future.microtask(refreshFromServer);
         return restored;
       } catch (_) {}
     }
 
-    final uid = sessionUser?.id ?? authUser?.uid ?? 'local_user_self';
-    final email = sessionUser?.email ?? authUser?.email ?? '';
-    final provider = sessionUser?.provider ??
-        ((authUser?.providerData.isNotEmpty ?? false)
-            ? authUser!.providerData.first.providerId
-            : 'local');
-    final nickname = (authUser?.displayName != null &&
-            authUser!.displayName!.trim().isNotEmpty)
-        ? authUser.displayName!.trim()
-        : (sessionUser?.nickname ?? '하루칩 여행자');
-
-    final initialProfile = AppUser(
-      id: uid,
-      email: email,
-      provider: provider,
-      nickname: nickname,
-      tag: generateBattleTag(),
-      profileImageUrl: sessionUser?.profileImageUrl ?? authUser?.photoURL,
-      avatarIcon: 'simple_chick',
-      createdAt: authUser?.metadata.creationTime ?? DateTime.now(),
-    );
-    Future.microtask(() => _syncMyProfileToFirestore(initialProfile));
+    // 로그인 상태면 서버가 발급한 닉네임#태그를 그대로 쓴다 (예전처럼 기기에서 태그를 새로 만들지 않음)
+    final server = sessionUser ?? authUser;
+    final initialProfile = server ??
+        AppUser(
+          id: 'local_user_self',
+          nickname: '하루칩 여행자',
+          tag: generateBattleTag(),
+          avatarIcon: 'simple_chick',
+          createdAt: DateTime.now(),
+        );
+    if (server != null) Future.microtask(refreshFromServer);
 
     return FriendSystemState(myProfile: initialProfile);
   }
@@ -145,7 +172,7 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
       clearProfileImageUrl: clearPhotoUrl,
     );
     state = state.copyWith(myProfile: updated);
-    _syncMyProfileToFirestore(updated);
+    _syncMyProfileToServer(updated);
     return true;
   }
 
@@ -194,9 +221,9 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
       clearProfileImageUrl: clearPhotoUrl,
     );
 
-    // Riverpod 상태 즉시 강제 갱신 + Firestore users/{uid} 반영
+    // Riverpod 상태 즉시 강제 갱신 + 서버(PATCH /api/users/me) 반영
     state = state.copyWith(myProfile: updated);
-    await _syncMyProfileToFirestore(updated);
+    await _syncMyProfileToServer(updated);
 
     return (
       ok: true,
@@ -215,22 +242,14 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
         return true;
       }
     }
-    // 2) Firestore `users` 컬렉션 글로벌 fullHandle 유니크 검사
-    try {
-      final snap = await FirebaseFirestore.instance
-          .collection('users')
-          .where('fullHandle', isEqualTo: fullHandle)
-          .limit(2)
-          .get();
-      for (final doc in snap.docs) {
-        if (doc.id != state.myProfile.id) {
-          return true;
-        }
-      }
-    } catch (_) {
-      // 오프라인/테스트 환경에서는 로컬 검사 결과만 사용
-    }
-    return false;
+    // 2) 서버 글로벌 유니크 검사 (본인이 쓰는 핸들이면 사용 가능으로 응답)
+    final idx = fullHandle.lastIndexOf('#');
+    if (idx <= 0) return false;
+    final res = await _server((api) => api.get<Map<String, dynamic>>(
+          '/api/users/check-handle',
+          query: {'nickname': fullHandle.substring(0, idx), 'tag': fullHandle.substring(idx + 1)},
+        ));
+    return res != null && res['available'] == false;
   }
 
   /// 친구별 로컬 별명(별칭) 설정 (빈 값 전달 시 별명 해제)
@@ -245,6 +264,9 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
           ? existing.copyWith(clearAlias: true)
           : existing.copyWith(alias: cleaned);
       state = state.copyWith(relationships: updated);
+      if (_isServerUserId(uid)) {
+        _server((api) => api.put<void>('/api/friends/$uid/alias', data: {'alias': cleaned}));
+      }
       return;
     }
 
@@ -294,20 +316,17 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
       pool[u.id] = u;
     }
 
-    // 2) Firestore `users` 접두사 쿼리 (온라인 환경)
-    try {
-      final snap = await FirebaseFirestore.instance
-          .collection('users')
-          .where('nickname', isGreaterThanOrEqualTo: nickPrefix)
-          .where('nickname', isLessThan: '$nickPrefix\uf8ff')
-          .limit(12)
-          .get();
-      for (final doc in snap.docs) {
-        if (doc.id == state.myProfile.id || state.isBlocked(doc.id)) continue;
-        final user = AppUser.fromJson({...doc.data(), 'id': doc.id});
-        pool[user.id] = user;
-      }
-    } catch (_) {}
+    // 2) 서버 닉네임 접두사 검색 (온라인 환경)
+    final found = await _server((api) => api.get<List<dynamic>>(
+          '/api/users/search',
+          query: {'q': nickPrefix},
+        ));
+    for (final raw in found ?? const []) {
+      if (raw is! Map) continue;
+      final user = AppUser.fromJson(Map<String, dynamic>.from(raw));
+      if (user.id == state.myProfile.id || state.isBlocked(user.id)) continue;
+      pool[user.id] = user;
+    }
 
     bool matches(AppUser u) {
       final nLower = u.nickname.toLowerCase();
@@ -331,7 +350,7 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
     return matched.take(limit).toList();
   }
 
-  /// `닉네임#태그` 정확 일치 검색 (공백 자동 정규화 + 인젝션 차단 + Firestore `users` 조회 + 로컬 디렉토리 폴백)
+  /// `닉네임#태그` 정확 일치 검색 (공백 자동 정규화 + 인젝션 차단 + 서버 `/api/users/search` 조회 + 로컬 디렉토리 폴백)
   Future<AppUser?> searchByFullHandle(String rawQuery) async {
     final normalizedHandle = HaruInputSanitizer.normalizeBattleTag(rawQuery);
     if (normalizedHandle.isEmpty || !normalizedHandle.contains('#')) {
@@ -340,23 +359,14 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
 
     if (normalizedHandle == state.myProfile.fullHandle) return null;
 
-    // 1) Firestore `users` 컬렉션에서 `fullHandle` 유니크 인덱스 조회
-    try {
-      final snap = await FirebaseFirestore.instance
-          .collection('users')
-          .where('fullHandle', isEqualTo: normalizedHandle)
-          .limit(1)
-          .get();
-      if (snap.docs.isNotEmpty) {
-        final data = snap.docs.first.data();
-        final found = AppUser.fromJson({
-          ...data,
-          'id': snap.docs.first.id,
-        });
-        if (!state.isBlocked(found.id)) return found;
-      }
-    } catch (_) {
-      // 오프라인/테스트 환경 폴백
+    // 1) 서버에서 `닉네임#태그` 정확 일치 조회
+    final res = await _server((api) => api.get<List<dynamic>>(
+          '/api/users/search',
+          query: {'q': normalizedHandle},
+        ));
+    if (res != null && res.isNotEmpty && res.first is Map) {
+      final found = AppUser.fromJson(Map<String, dynamic>.from(res.first as Map));
+      if (!state.isBlocked(found.id)) return found;
     }
 
     // 2) 로컬 검색 가능 디렉토리 폴백
@@ -390,18 +400,40 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
       );
     }
 
-    try {
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(target.id)
-          .collection('friend_requests')
-          .doc(state.myProfile.id)
-          .set({
-        'id': state.myProfile.id,
-        'fromUser': state.myProfile.toJson(),
-        'createdAt': DateTime.now().toIso8601String(),
-      });
-    } catch (_) {}
+    if (_isServerUserId(target.id)) {
+      await _server((api) => api.post<Map<String, dynamic>>(
+            '/api/friends/requests',
+            data: {'targetUserId': target.id},
+          ));
+      // 상대가 이미 나에게 요청한 상태였다면 서버에서 바로 친구가 되므로 목록을 다시 받는다
+      await refreshFromServer();
+    }
+  }
+
+  /// 서버의 친구 관계 목록으로 로컬 목록을 맞춘다 (로그인 상태에서만).
+  /// 서버에 없는 로컬 샘플 사용자 관계는 그대로 둔다.
+  Future<void> refreshFromServer() async {
+    final list = await _server((api) => api.get<List<dynamic>>('/api/friends'));
+    if (list == null) return;
+    final serverRels = <FriendRelationship>[];
+    for (final raw in list) {
+      if (raw is! Map) continue;
+      try {
+        serverRels.add(FriendRelationship.fromJson(Map<String, dynamic>.from(raw)));
+      } catch (_) {}
+    }
+    final serverIds = serverRels.map((r) => r.targetUser.id).toSet();
+    final localOnly = state.relationships
+        .where((r) => !_isServerUserId(r.targetUser.id) && !serverIds.contains(r.targetUser.id))
+        .toList();
+    state = state.copyWith(relationships: [...localOnly, ...serverRels]);
+  }
+
+  String? _targetIdOfRequest(String requestId) {
+    for (final r in state.relationships) {
+      if (r.id == requestId) return r.targetUser.id;
+    }
+    return null;
   }
 
   /// 받은 친구 요청 추가 (`FriendStatus.incoming`)
@@ -434,11 +466,19 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
     if (idx < 0) return;
     final updated = List<FriendRelationship>.from(state.relationships);
     updated[idx] = updated[idx].copyWith(status: FriendStatus.accepted);
+    final targetId = updated[idx].targetUser.id;
     state = state.copyWith(relationships: updated);
+    if (_isServerUserId(targetId)) {
+      _server((api) => api.post<void>('/api/friends/$targetId/accept'));
+    }
   }
 
   /// 친구 요청 거절
   void rejectFriendRequest(String requestId) {
+    final targetId = _targetIdOfRequest(requestId);
+    if (targetId != null && _isServerUserId(targetId)) {
+      _server((api) => api.delete<void>('/api/friends/$targetId'));
+    }
     state = state.copyWith(
       relationships: state.relationships
           .where((r) => !(r.status == FriendStatus.incoming && r.id == requestId))
@@ -448,6 +488,7 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
 
   /// 친구 삭제 (연결된 카테고리 파트너 링크도 함께 해제)
   void removeFriend(String uid) {
+    if (_isServerUserId(uid)) _server((api) => api.delete<void>('/api/friends/$uid'));
     final nextRelationships = state.relationships
         .where((r) => !(r.targetUser.id == uid && r.status == FriendStatus.accepted))
         .toList();
@@ -461,6 +502,7 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
 
   /// 유저 차단 (기존 관계 제거 후 `FriendStatus.blocked`로 일원화)
   void blockUser(AppUser user) {
+    if (_isServerUserId(user.id)) _server((api) => api.post<void>('/api/friends/${user.id}/block'));
     final remaining = state.relationships
         .where((r) => r.targetUser.id != user.id)
         .toList();
@@ -482,6 +524,7 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
 
   /// 차단 해제
   void unblockUser(String uid) {
+    if (_isServerUserId(uid)) _server((api) => api.delete<void>('/api/friends/$uid/block'));
     state = state.copyWith(
       relationships: state.relationships
           .where((r) => !(r.targetUser.id == uid && r.status == FriendStatus.blocked))
@@ -489,7 +532,7 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
     );
   }
 
-  /// 커플·군대·결혼 카테고리 1:1 파트너 연결 & 양측 `partnerUid` 상호 등록 + 실시간 동기화
+  /// 커플·군대·결혼 카테고리 1:1 파트너 연결 & 양측 `partnerUid` 상호 등록 + 서버 공유방 동기화
   Future<void> connectCategoryPartner({
     required String categoryKey,
     required AppUser partner,
@@ -514,18 +557,13 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
       partnerRoomId: roomId,
     );
 
-    // Firestore 공유 방 문서 생성/동기화
-    try {
-      await FirebaseFirestore.instance
-          .collection('category_partner_rooms')
-          .doc(roomId)
-          .set({
-        'categoryKey': categoryKey,
-        'memberUids': uids,
-        'partnerUid': partner.id,
-        'updatedAt': DateTime.now().toIso8601String(),
-      }, SetOptions(merge: true));
-    } catch (_) {}
+    // 서버 공유방 생성/참가 — 서로 친구인 두 사람만 (서버가 검증)
+    if (_isServerUserId(partner.id)) {
+      await _server((api) => api.post<Map<String, dynamic>>(
+            '/api/shared-rooms/${Uri.encodeComponent(roomId)}/join',
+            data: {'type': 'CATEGORY_PARTNER', 'partnerUserId': partner.id},
+          ));
+    }
 
     _attachPartnerSyncStream(categoryKey, roomId);
   }
@@ -534,6 +572,10 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
   void disconnectCategoryPartner(String categoryKey) {
     _partnerSubs[categoryKey]?.cancel();
     _partnerSubs.remove(categoryKey);
+    final roomId = state.partnerLinks[categoryKey]?.roomId;
+    if (roomId != null) {
+      _server((api) => api.delete<void>('/api/shared-rooms/${Uri.encodeComponent(roomId)}/members/me'));
+    }
 
     final nextLinks = Map<String, CategoryPartnerLink>.from(state.partnerLinks)
       ..remove(categoryKey);
@@ -601,61 +643,78 @@ class FriendSystemNotifier extends Notifier<FriendSystemState> {
     } catch (_) {}
   }
 
-  /// 양측 공동 작업자(Co-Editor) 변경 사항을 Firestore 공유 방으로 즉시 푸시
+  /// 양측 공동 작업자(Co-Editor) 변경 사항을 서버 공유방으로 즉시 푸시
   Future<void> pushSharedCategoryUpdate({
     required String categoryKey,
     required Map<String, dynamic> sharedMetadata,
   }) async {
     final link = state.partnerFor(categoryKey);
     if (link == null) return;
-    try {
-      await FirebaseFirestore.instance
-          .collection('category_partner_rooms')
-          .doc(link.roomId)
-          .set({
-        'sharedMetadata': sharedMetadata,
-        'updatedBy': state.myProfile.id,
-        'updatedAt': DateTime.now().toIso8601String(),
-      }, SetOptions(merge: true));
-    } catch (_) {}
+    final res = await _server((api) => api.put<Map<String, dynamic>>(
+          '/api/shared-rooms/${Uri.encodeComponent(link.roomId)}/payload',
+          data: {
+            'payload': {
+              'sharedMetadata': sharedMetadata,
+              'updatedBy': state.myProfile.id,
+              'updatedAt': DateTime.now().toIso8601String(),
+            },
+            'merge': true,
+          },
+        ));
+    final v = res?['version'];
+    if (v is int) _partnerVersions[categoryKey] = v;
   }
 
-  Future<void> _syncMyProfileToFirestore(AppUser profile) async {
-    try {
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(profile.id)
-          .set(profile.toJson(), SetOptions(merge: true));
-    } catch (_) {}
+  /// 내 프로필을 서버에 반영 (닉네임·태그·아바타·사진). 다른 사람이 이미 쓰는 핸들이면 서버가 409 → 무시.
+  Future<void> _syncMyProfileToServer(AppUser profile) async {
+    final photo = profile.profileImageUrl;
+    final serverPhoto = ref.read(currentUserProvider)?.profileImageUrl;
+    // 서버는 "내가 하루칩에 올린 사진"(또는 지금 서버 값)만 받는다 (보안 리뷰 M-3).
+    // 기기 로컬 경로·외부 URL 은 보내지 않아야 닉네임 등 다른 변경까지 거절되지 않는다.
+    final sendPhoto = photo == null || photo.isEmpty
+        ? ''
+        : (photo == serverPhoto || photo.contains('/api/files/') ? photo : null);
+    final res = await _server((api) => api.patch<Map<String, dynamic>>('/api/users/me', data: {
+          'nickname': profile.nickname,
+          'tag': profile.tag,
+          'avatarIcon': profile.avatarIcon,
+          if (sendPhoto != null) 'profileImageUrl': sendPhoto,
+        }));
+    if (res != null) AuthService.instance.updateCurrentUser(AppUser.fromJson(res));
   }
 
+  /// 파트너 공유방을 주기적으로 불러와 상대가 바꾼 sharedMetadata 를 내 카테고리에 합친다.
   void _attachPartnerSyncStream(String categoryKey, String roomId) {
     _partnerSubs[categoryKey]?.cancel();
-    try {
-      _partnerSubs[categoryKey] = FirebaseFirestore.instance
-          .collection('category_partner_rooms')
-          .doc(roomId)
-          .snapshots()
-          .listen((snapshot) {
-        final data = snapshot.data();
-        if (data == null) return;
-        final remoteMeta = data['sharedMetadata'];
-        if (remoteMeta is Map) {
-          try {
-            final categories = ref.read(categoryListProvider);
-            for (final cat in categories) {
-              if (cat.categoryKey == categoryKey) {
-                final merged = Map<String, dynamic>.from(cat.metadata ?? {})
-                  ..addAll(Map<String, dynamic>.from(remoteMeta));
-                ref
-                    .read(categoryListProvider.notifier)
-                    .updateCategory(cat.copyWith(metadata: merged));
-              }
+    if (_api == null) return;
+    Future<void> poll() async {
+      final data = await _server((api) => api.get<Map<String, dynamic>>(
+            '/api/shared-rooms/${Uri.encodeComponent(roomId)}',
+          ));
+      if (data == null) return;
+      final version = data['version'];
+      if (version is int && _partnerVersions[categoryKey] == version) return;
+      if (version is int) _partnerVersions[categoryKey] = version;
+      final payload = data['payload'];
+      final remoteMeta = payload is Map ? payload['sharedMetadata'] : null;
+      if (remoteMeta is Map) {
+        try {
+          final categories = ref.read(categoryListProvider);
+          for (final cat in categories) {
+            if (cat.categoryKey == categoryKey) {
+              final merged = Map<String, dynamic>.from(cat.metadata ?? {})
+                ..addAll(Map<String, dynamic>.from(remoteMeta));
+              ref
+                  .read(categoryListProvider.notifier)
+                  .updateCategory(cat.copyWith(metadata: merged));
             }
-          } catch (_) {}
-        }
-      }, onError: (_) {});
-    } catch (_) {}
+          }
+        } catch (_) {}
+      }
+    }
+
+    poll();
+    _partnerSubs[categoryKey] = Timer.periodic(kPartnerPollInterval, (_) => poll());
   }
 }
 
@@ -666,8 +725,8 @@ final friendSystemProvider =
 
 /// 앱 전역 단일 표준 사용자 프로바이더 (`AppUser`)
 ///
-/// `firebase_auth.User`, `UserSession`, `FriendSystemState.myProfile`,
-/// `LegalConsentState` 4곳에 분산되어 있던 사용자 정보를 단일 `AppUser`로 통합 제공한다.
+/// 서버 로그인 사용자, `UserSession`, `FriendSystemState.myProfile`,
+/// `LegalConsentState` 에 분산되어 있던 사용자 정보를 단일 `AppUser`로 통합 제공한다.
 final currentAppUserProvider = Provider<AppUser>((ref) {
   final friendProfile = ref.watch(friendSystemProvider).myProfile;
   final sessionUser = ref.watch(userSessionProvider).currentUser;
@@ -675,17 +734,17 @@ final currentAppUserProvider = Provider<AppUser>((ref) {
   final legalConsent = ref.watch(legalConsentProvider);
 
   final resolvedId = sessionUser?.id ??
-      authUser?.uid ??
+      authUser?.id ??
       (friendProfile.id.isNotEmpty ? friendProfile.id : 'local_user_self');
 
-  final resolvedEmail = (authUser?.email?.isNotEmpty ?? false)
-      ? authUser!.email!
+  final resolvedEmail = (authUser?.email.isNotEmpty ?? false)
+      ? authUser!.email
       : (sessionUser?.email.isNotEmpty ?? false)
           ? sessionUser!.email
           : friendProfile.email;
 
-  final resolvedProvider = (authUser?.providerData.isNotEmpty ?? false)
-      ? authUser!.providerData.first.providerId
+  final resolvedProvider = (authUser?.provider.isNotEmpty ?? false)
+      ? authUser!.provider
       : (sessionUser?.provider.isNotEmpty ?? false)
           ? sessionUser!.provider
           : friendProfile.provider;
@@ -695,23 +754,19 @@ final currentAppUserProvider = Provider<AppUser>((ref) {
     email: resolvedEmail,
     provider: resolvedProvider,
     profileImageUrl:
-        friendProfile.profileImageUrl ?? sessionUser?.profileImageUrl ?? authUser?.photoURL,
+        friendProfile.profileImageUrl ?? sessionUser?.profileImageUrl ?? authUser?.profileImageUrl,
     marketingAgreedAt:
         legalConsent.marketingAgreedAt ?? friendProfile.marketingAgreedAt,
-    createdAt: authUser?.metadata.creationTime ??
+    createdAt: authUser?.createdAt ??
         sessionUser?.createdAt ??
         friendProfile.createdAt,
   );
 });
 
-/// Firestore `users/{uid}` 실시간 문서 구독 스트림 (오프라인/테스트 환경에서는 안전 폴백)
-Stream<DocumentSnapshot<Map<String, dynamic>>>? watchUserProfileDocument(
-  String uid,
-) {
+/// 내 프로필 실시간 스트림 (예전 Firestore `users/{uid}` 문서 구독 대체).
+/// 서버 로그인 사용자가 바뀔 때마다 `AppUser.toJson()` 맵을 내보낸다. 비로그인/다른 uid 면 null.
+Stream<Map<String, dynamic>?>? watchUserProfileDocument(String uid) {
   if (uid.isEmpty || uid == 'local_user_self') return null;
-  try {
-    return FirebaseFirestore.instance.collection('users').doc(uid).snapshots();
-  } catch (_) {
-    return null;
-  }
+  return AuthService.instance.authStateChanges
+      .map((u) => (u != null && u.id == uid) ? u.toJson() : null);
 }

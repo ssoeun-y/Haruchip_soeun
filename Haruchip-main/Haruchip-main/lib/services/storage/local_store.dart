@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// 앱 재시작 후에도 남아야 하는 로컬 데이터 저장소.
 ///
-/// 아직 Firestore 미연동 단계(CLAUDE.md §4)라 카테고리/일정/휴지통 상태를
+/// 카테고리/일정/휴지통 상태를
 /// 기기 로컬에 JSON 문자열로 보관한다. 읽기는 동기(앱 시작 시 한 번 로드한
 /// 캐시), 쓰기는 비동기 fire-and-forget이다 — Riverpod Notifier의 `build()`
 /// 가 동기라서 이 형태가 가장 단순하다.

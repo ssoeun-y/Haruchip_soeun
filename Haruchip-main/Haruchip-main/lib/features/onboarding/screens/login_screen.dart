@@ -1,48 +1,37 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_sign_in/google_sign_in.dart';
-import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../../../design_system/colors.dart';
 import '../../../design_system/typography.dart';
-import '../../../services/auth/apple_auth_service.dart';
-import '../../../services/auth/google_auth_service.dart';
+import '../../../services/api/haruchip_api.dart';
+import '../../../services/auth/auth_service.dart';
+import '../../../services/auth/social_auth_errors.dart';
 import '../../../services/storage/user_session.dart';
 import '../../categories/providers/category_provider.dart';
 import '../../home/screens/main_shell_screen.dart';
-import 'category_selection_screen.dart';
+import '../providers/legal_consent_provider.dart';
+import 'app_permission_screen.dart';
+import 'legal_consent_screen.dart';
+
+/// 소셜 로그인 종류 (2026-12-01: 애플 제거, 네이버 추가 → 카카오·네이버·구글 3종)
+enum SocialProvider { kakao, naver, google }
 
 /// 온보딩 플로우의 "로그인" 단계.
 ///
 /// 전체 온보딩 순서(CLAUDE.md §8):
-/// 스플래시 → 권한요청 → **로그인** → 카테고리 선택(다중) → 대시보드
-/// 뷰모드 → 완료화면 → 메인셸
+/// 스플래시 → **로그인**(가입 약관 동의 포함) → 권한요청 → 카테고리 선택(다중) → 완료화면 → 메인셸
 ///
-/// 이 화면은 그중 로그인 단계만 담당한다. 구글/애플은 `lib/services/auth/*`의
-/// 실제 OAuth 로직(도메인 담당)에 연결돼 있다. 카카오는 CLAUDE.md §1대로
-/// 보안 담당이 별도 연동하기 전까지 다음 단계로만 넘어가는 UI 스텁이다.
-/// [onNext]를 넘기면 그 콜백을 대신 호출하고, 넘기지 않으면 다음 단계인
-/// [CategorySelectionScreen]으로 실제 이동한다.
+/// 카카오·네이버·구글 SDK 로 토큰을 받아 하루칩 서버(`/api/auth/social/{provider}`)가 검증하고
+/// 하루칩 토큰을 발급한다 ([AuthService]). Firebase 는 쓰지 않는다.
+/// 로그인은 앱을 재실행해도 유지된다 — 토큰은 보안 저장소에 있고, 앱 시작 시
+/// `AuthService.restoreSession()` 이 복원한다.
 ///
-/// 로그인은 Firebase의 기본 동작대로 앱을 재실행해도 유지된다 — 앱 시작
-/// 지점(`main.dart`의 `AuthGate`)이 `FirebaseAuth.instance.currentUser`를
-/// 확인해서 이미 로그인된 사용자는 스플래시/로그인 화면을 건너뛰고 바로
-/// [CategorySelectionScreen]으로 진입한다.
-///
-/// NOTE(§5/§6): haruchip_app.html 온보딩엔 로그인 화면이 별도로 존재하지
-/// 않는다(인트로 → 카테고리선택 → 뷰모드선택 → 완료 4개뿐). 그래서 이
-/// 화면은 "정확한 마크업 재현"이 아니라 같은 색상 토큰·컴포넌트 톤만
-/// 맞춘 것이다 — 원본에 없는 상단 진행바/스텝 라벨은 만들지 않는다.
-///
-/// 이전에는 화면 하단에 대시보드가 없던 시절 커플/캘린더/계획 화면을
-/// 바로 확인할 수 있는 "개발자용 바로가기" 임시 섹션이 있었다. 이제
-/// 메인 셸(대시보드/캘린더/일정·정산방/우리의방 4탭)이 생겨서 더 이상
-/// 필요하지 않아 제거했다 — 각 화면은 온보딩 완료 후 메인 셸의 탭으로
-/// 정식 진입한다.
+/// 서버 연결이 없거나 로그인이 실패/취소되면 다음 단계로 넘어가지 않는다.
+/// [onNext]도 실제 서버 로그인에 성공한 뒤에만 호출한다.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, this.onNext});
 
-  /// 다음 단계(카테고리 선택)로 넘어갈 때 호출된다.
+  /// 실제 로그인 성공 후 다음 단계로 넘어갈 때 호출된다.
   final VoidCallback? onNext;
 
   @override
@@ -50,32 +39,35 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  bool _isGoogleLoading = false;
-  bool _isAppleLoading = false;
+  SocialProvider? _loading;
 
-  bool get _isAnyLoading => _isGoogleLoading || _isAppleLoading;
+  bool get _isAnyLoading => _loading != null;
 
   void _goToNextStep() {
+    if (!AuthService.instance.isLoggedIn) return;
     if (widget.onNext != null) {
       widget.onNext!();
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const CategorySelectionScreen()),
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const AppPermissionScreen()),
     );
   }
 
-  /// 로그인 성공 직후: 서버에 저장된 내 데이터를 불러온 뒤, 이미 쓰던 계정(카테고리가
-  /// 있음)이면 온보딩을 건너뛰고 바로 홈으로, 새 계정이면 카테고리 선택으로 보낸다.
-  Future<void> _afterSignIn() async {
+  /// 로그인 성공 직후: 약관 동의 서버 기록 → 서버에 저장된 내 데이터 불러오기 →
+  /// 이미 쓰던 계정(카테고리 있음)이면 홈으로, 새 계정이면 권한 안내 후 카테고리 선택으로.
+  Future<void> _afterSignIn(AuthResult result) async {
     ProviderContainer? container;
     try {
       container = ProviderScope.containerOf(context, listen: false);
     } catch (_) {}
     if (container != null) {
+      await container.read(legalConsentProvider.notifier).syncConsentToServer();
       await container.read(userSessionProvider.notifier).waitUntilReady();
-      if (!mounted) return;
-      if (container.read(categoryListProvider).isNotEmpty) {
+      if (!mounted || AuthService.instance.currentUser?.id != result.user.id)
+        return;
+      if (!result.isNewUser &&
+          container.read(categoryListProvider).isNotEmpty) {
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (_) => const MainShellScreen()),
           (route) => false,
@@ -86,66 +78,71 @@ class _LoginScreenState extends State<LoginScreen> {
     _goToNextStep();
   }
 
-  /// 카카오 로그인은 아직 실제 OAuth 연동 전 UI 스텁 — 다음 단계로만
-  /// 넘어간다. (실제 로직은 보안 담당이 `lib/services/auth/*`에서 별도 구현)
-  void _handleKakaoStubLogin() {
+  Future<void> _signIn(SocialProvider provider) async {
     if (_isAnyLoading) return;
-    _goToNextStep();
-  }
-
-  Future<void> _handleGoogleLogin() async {
-    if (_isAnyLoading) return;
-    setState(() => _isGoogleLoading = true);
+    final auth = AuthService.instance;
+    if (auth.api == null) {
+      _showError('로그인 서버에 연결할 수 없어요. 연결을 확인한 뒤 다시 시도해주세요.');
+      return;
+    }
+    setState(() => _loading = provider);
     try {
-      await GoogleAuthService.instance.signIn();
+      final container = ProviderScope.containerOf(context, listen: false);
+      if (!container.read(legalConsentProvider).canProceed) {
+        // 계정 생성 전에 명시적으로 동의받는다. 취소하면 로그인 화면에 머문다.
+        final agreed = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+              builder: (consentContext) => LegalConsentScreen(
+                    onNext: () => Navigator.of(consentContext).pop(true),
+                  )),
+        );
+        if (!mounted || agreed != true) return;
+      }
+      final c = container.read(legalConsentProvider);
+      if (!c.canProceed) return;
+      final consent = SignupConsent(
+        serviceTermsAgreed: c.serviceTermsAgreed,
+        privacyPolicyAgreed: c.privacyPolicyAgreed,
+        marketingAgreed: c.marketingAgreed,
+      );
+      final result = switch (provider) {
+        SocialProvider.kakao => await auth.signInWithKakao(consent: consent),
+        SocialProvider.naver => await auth.signInWithNaver(consent: consent),
+        SocialProvider.google => await auth.signInWithGoogle(consent: consent),
+      };
       if (!mounted) return;
-      await _afterSignIn();
-      if (!mounted) return;
-    } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled) {
-        // 사용자가 계정 선택 창에서 취소 — 조용히 무시.
+      await _afterSignIn(result);
+    } on AuthCancelledException {
+      // 사용자가 로그인 창을 닫음 — 조용히 무시
+    } on AuthUnavailableException catch (e) {
+      _showError(e.message);
+    } on ApiException catch (e) {
+      if (e.code == 'U003' && mounted) {
+        // "이미 계정이 있으신가요?"로 들어왔지만 사실 처음 가입하는 경우 → 약관 동의부터
+        _showError('처음 오셨네요! 약관에 동의하면 바로 가입돼요.');
+        Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const LegalConsentScreen()));
         return;
       }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('구글 로그인에 실패했습니다: ${e.description ?? e.code}')),
-      );
+      _showError(e.message);
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('구글 로그인에 실패했습니다: $e')),
-      );
+      _showError('${_label(provider)} 로그인에 실패했습니다. 잠시 후 다시 시도해주세요.');
     } finally {
-      if (mounted) setState(() => _isGoogleLoading = false);
+      if (mounted) setState(() => _loading = null);
     }
   }
 
-  Future<void> _handleAppleLogin() async {
-    if (_isAnyLoading) return;
-    setState(() => _isAppleLoading = true);
-    try {
-      await AppleAuthService.instance.signIn();
-      if (!mounted) return;
-      await _afterSignIn();
-      if (!mounted) return;
-    } on SignInWithAppleAuthorizationException catch (e) {
-      if (e.code == AuthorizationErrorCode.canceled) {
-        // 사용자가 애플 로그인 시트에서 취소 — 조용히 무시.
-        return;
-      }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('애플 로그인에 실패했습니다: ${e.message}')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('애플 로그인에 실패했습니다: $e')),
-      );
-    } finally {
-      if (mounted) setState(() => _isAppleLoading = false);
-    }
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
+
+  static String _label(SocialProvider p) => switch (p) {
+        SocialProvider.kakao => '카카오',
+        SocialProvider.naver => '네이버',
+        SocialProvider.google => '구글',
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -165,28 +162,58 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                '간편 로그인으로 시작하고, 다음 단계에서 관심있는 카테고리를 골라주세요.',
+                '로그인한 뒤 관심있는 카테고리를 골라주세요.',
                 style: AppTypography.bodyMuted.copyWith(
                   color: AppColors.protoSubtitle,
                 ),
               ),
               const SizedBox(height: 32),
-              _LoginButton(
+              _SocialLoginButton(
+                key: const Key('login_kakao'),
+                label: _loading == SocialProvider.kakao
+                    ? '카카오 로그인 중...'
+                    : '카카오로 시작하기',
+                background: AppColors.kakaoContainer,
+                foreground: AppColors.kakaoLabel,
                 icon: Icons.chat_bubble_rounded,
-                label: '카카오로 시작하기',
-                onPressed: _isAnyLoading ? null : _handleKakaoStubLogin,
+                loading: _loading == SocialProvider.kakao,
+                onPressed:
+                    _isAnyLoading ? null : () => _signIn(SocialProvider.kakao),
               ),
               const SizedBox(height: 12),
-              _LoginButton(
-                icon: Icons.apple_rounded,
-                label: _isAppleLoading ? '애플 로그인 중...' : '애플로 시작하기',
-                onPressed: _isAnyLoading ? null : _handleAppleLogin,
+              _SocialLoginButton(
+                key: const Key('login_naver'),
+                label: _loading == SocialProvider.naver
+                    ? '네이버 로그인 중...'
+                    : '네이버로 시작하기',
+                background: AppColors.naverGreen,
+                foreground: AppColors.naverLabel,
+                letterMark: 'N',
+                loading: _loading == SocialProvider.naver,
+                onPressed:
+                    _isAnyLoading ? null : () => _signIn(SocialProvider.naver),
               ),
               const SizedBox(height: 12),
-              _LoginButton(
-                icon: Icons.g_mobiledata_rounded,
-                label: _isGoogleLoading ? '구글 로그인 중...' : '구글로 시작하기',
-                onPressed: _isAnyLoading ? null : _handleGoogleLogin,
+              _SocialLoginButton(
+                key: const Key('login_google'),
+                label: _loading == SocialProvider.google
+                    ? '구글 로그인 중...'
+                    : '구글로 시작하기',
+                background: AppColors.googleContainer,
+                foreground: AppColors.googleLabel,
+                borderColor: AppColors.googleBorder,
+                letterMark: 'G',
+                loading: _loading == SocialProvider.google,
+                onPressed:
+                    _isAnyLoading ? null : () => _signIn(SocialProvider.google),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                '로그인하면 하루칩 서버에 계정이 만들어지고, 기기를 바꿔도 데이터가 그대로 이어져요.',
+                style: AppTypography.bodyMuted.copyWith(
+                  color: AppColors.protoSubtitle,
+                  fontSize: 12,
+                ),
               ),
             ],
           ),
@@ -196,41 +223,75 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-class _LoginButton extends StatelessWidget {
-  const _LoginButton({
-    required this.icon,
+/// 카카오/네이버/구글 브랜드 가이드 색을 따르는 소셜 로그인 버튼 (높이 52, 라운드 16 — 하루칩 공통 규격)
+class _SocialLoginButton extends StatelessWidget {
+  const _SocialLoginButton({
+    super.key,
     required this.label,
+    required this.background,
+    required this.foreground,
     required this.onPressed,
+    this.borderColor,
+    this.icon,
+    this.letterMark,
+    this.loading = false,
   });
 
-  final IconData icon;
   final String label;
+  final Color background;
+  final Color foreground;
+  final Color? borderColor;
+  final IconData? icon;
+  final String? letterMark;
+  final bool loading;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final Widget leading = loading
+        ? SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
+          )
+        : icon != null
+            ? Icon(icon, size: 20, color: foreground)
+            : Text(
+                letterMark ?? '',
+                style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    color: foreground,
+                    height: 1),
+              );
     return SizedBox(
       width: double.infinity,
       height: 52,
-      child: OutlinedButton(
+      child: ElevatedButton(
         onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          backgroundColor: AppColors.protoCardBg,
-          foregroundColor: AppColors.protoHeading,
-          side: const BorderSide(color: AppColors.protoCardBorder, width: 2),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: background,
+          foregroundColor: foreground,
+          disabledBackgroundColor: background.withValues(alpha: 0.6),
+          disabledForegroundColor: foreground,
+          elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
+            side: borderColor != null
+                ? BorderSide(color: borderColor!, width: 1.2)
+                : BorderSide.none,
           ),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 22, color: AppColors.protoHeading),
+            SizedBox(width: 22, child: Center(child: leading)),
             const SizedBox(width: 8),
-            Text(
-              label,
-              style: AppTypography.button.copyWith(
-                color: AppColors.protoHeading,
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.button.copyWith(color: foreground),
               ),
             ),
           ],

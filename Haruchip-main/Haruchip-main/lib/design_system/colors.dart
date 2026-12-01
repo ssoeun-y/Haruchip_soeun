@@ -14,6 +14,16 @@ import 'package:flutter/material.dart';
 class AppColors {
   AppColors._();
 
+  // Social login — 각 플랫폼 브랜드 가이드가 정한 버튼 색 (임의 변경 금지)
+  // 카카오: 컨테이너 #FEE500 + 심볼/텍스트 85% 검정 / 네이버: #03C75A + 흰색 / 구글: 흰 배경 + 회색 테두리
+  static const Color kakaoContainer = Color(0xFFFEE500);
+  static const Color kakaoLabel = Color(0xD9000000);
+  static const Color naverGreen = Color(0xFF03C75A);
+  static const Color naverLabel = Color(0xFFFFFFFF);
+  static const Color googleContainer = Color(0xFFFFFFFF);
+  static const Color googleBorder = Color(0xFFDADCE0);
+  static const Color googleLabel = Color(0xFF1F1F1F);
+
   // Base — 클린 화이트 & 럭셔리 실버-화이트(#F8F9FA) 통일 캔버스
   static const Color cleanWhiteBg = Color(0xFFFFFFFF);
   static const Color cleanCanvasBg = Color(0xFFF8F9FA);

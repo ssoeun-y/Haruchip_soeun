@@ -1,56 +1,198 @@
-import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_core/firebase_core.dart';
+import 'dart:async';
 
-import 'apple_auth_service.dart';
-import '../storage/user_data_remote.dart';
+import '../../models/user/app_user.dart';
+import '../api/haruchip_api.dart';
 import 'google_auth_service.dart';
+import 'kakao_auth_service.dart';
+import 'naver_auth_service.dart';
 
-/// 통합 인증 및 세션/계정 탈퇴 관리 서비스
+/// 로그인 결과 — [isNewUser] 가 true 면 방금 가입한 계정 → 온보딩(카테고리 선택)으로.
+class AuthResult {
+  const AuthResult({required this.user, required this.isNewUser});
+
+  final AppUser user;
+  final bool isNewUser;
+}
+
+/// 소셜 로그인으로 처음 가입할 때 함께 보내는 약관 동의 (서버는 신규 가입 시 필수 동의가 없으면 400 U003)
+class SignupConsent {
+  const SignupConsent({
+    required this.serviceTermsAgreed,
+    required this.privacyPolicyAgreed,
+    this.marketingAgreed = false,
+  });
+
+  final bool serviceTermsAgreed;
+  final bool privacyPolicyAgreed;
+  final bool marketingAgreed;
+
+  Map<String, dynamic> toJson() => {
+        'serviceTermsAgreed': serviceTermsAgreed,
+        'privacyPolicyAgreed': privacyPolicyAgreed,
+        'marketingAgreed': marketingAgreed,
+      };
+}
+
+/// 하루칩 통합 인증 서비스 — Firebase Auth 를 하루칩 백엔드(JWT)로 교체 (2026-12-01).
+///
+/// 로그인 방식: 구글 · 카카오 · 네이버 (애플 제거).
+/// 흐름: 소셜 SDK 로 토큰 받기 → `POST /api/auth/social/{provider}` → 서버가 검증 후 하루칩 토큰 발급
+///       → [TokenStore](보안 저장소)에 저장 → [authStateChanges] 로 앱 전체에 알림.
+/// 앱 재실행 시 [restoreSession] 이 저장된 토큰으로 `GET /api/users/me` 를 불러 로그인 상태를 복원한다.
 class AuthService {
   AuthService._();
 
   static final AuthService instance = AuthService._();
 
-  fb_auth.User? get currentUser {
-    if (Firebase.apps.isEmpty) return null;
-    return fb_auth.FirebaseAuth.instance.currentUser;
+  HaruchipApi? _api;
+  AppUser? _current;
+  final StreamController<AppUser?> _changes = StreamController<AppUser?>.broadcast();
+
+  /// main() 에서 API 클라이언트를 연결한다. 테스트에선 연결하지 않아 항상 비로그인.
+  void configure(HaruchipApi api) {
+    _api = api;
+    api.onSessionExpired = () => _set(null);
   }
 
-  Stream<fb_auth.User?> get authStateChanges {
-    if (Firebase.apps.isEmpty) return const Stream.empty();
-    return fb_auth.FirebaseAuth.instance.authStateChanges();
+  HaruchipApi? get api => _api;
+
+  /// 현재 로그인 사용자 (비로그인 null)
+  AppUser? get currentUser => _current;
+
+  bool get isLoggedIn => _current != null;
+
+  /// 로그인 상태 스트림 — 구독하면 현재 값을 먼저 한 번 받는다.
+  Stream<AppUser?> get authStateChanges async* {
+    yield _current;
+    yield* _changes.stream;
   }
 
-  Future<fb_auth.UserCredential> signInWithGoogle() {
-    return GoogleAuthService.instance.signIn();
+  void _set(AppUser? user) {
+    _current = user;
+    _changes.add(user);
   }
 
-  Future<fb_auth.UserCredential> signInWithApple() {
-    return AppleAuthService.instance.signIn();
+  /// 앱 시작 시: 저장된 토큰이 있으면 내 정보를 불러와 로그인 상태 복원.
+  /// 토큰이 무효(401/403)면 지우고 비로그인. 네트워크 오류면 토큰은 남겨두고 일단 비로그인으로 시작.
+  Future<void> restoreSession() async {
+    final api = _api;
+    if (api == null) return;
+    if (await api.tokens.readAccess() == null) {
+      _set(null);
+      return;
+    }
+    try {
+      final me = await api.get<Map<String, dynamic>>('/api/users/me');
+      _set(AppUser.fromJson(me!));
+    } on ApiException catch (e) {
+      if (e.status == 401 || e.status == 403) await api.tokens.clear();
+      _set(null);
+    }
   }
 
-  /// 전체 로그아웃 (소셜 세션 + Firebase 세션 해제)
+  /// 서버에서 내 정보를 다시 읽어 갱신 (프로필 수정 후 등)
+  Future<AppUser?> reloadMe() async {
+    final api = _api;
+    if (api == null || _current == null) return _current;
+    final me = await api.get<Map<String, dynamic>>('/api/users/me');
+    final user = AppUser.fromJson(me!);
+    _set(user);
+    return user;
+  }
+
+  /// 서버 응답으로 받은 최신 사용자 정보를 반영 (PATCH /api/users/me 결과 등)
+  void updateCurrentUser(AppUser user) {
+    if (_current != null) _set(user);
+  }
+
+  Future<AuthResult> signInWithGoogle({SignupConsent? consent}) async {
+    final idToken = await GoogleAuthService.instance.obtainIdToken();
+    return _social('google', {'idToken': idToken, ...?consent?.toJson()});
+  }
+
+  Future<AuthResult> signInWithKakao({SignupConsent? consent}) async {
+    final accessToken = await KakaoAuthService.instance.obtainAccessToken();
+    return _social('kakao', {'accessToken': accessToken, ...?consent?.toJson()});
+  }
+
+  Future<AuthResult> signInWithNaver({SignupConsent? consent}) async {
+    final accessToken = await NaverAuthService.instance.obtainAccessToken();
+    return _social('naver', {'accessToken': accessToken, ...?consent?.toJson()});
+  }
+
+  /// 이메일 로그인/가입 (서버 API 는 준비돼 있음 — 로그인 화면에는 소셜 3종만 노출)
+  Future<AuthResult> signInWithEmail(String email, String password) =>
+      _authCall('/api/auth/login', {'email': email, 'password': password});
+
+  Future<AuthResult> signUpWithEmail({
+    required String email,
+    required String password,
+    required String nickname,
+    bool marketingAgreed = false,
+  }) =>
+      _authCall('/api/auth/signup', {
+        'email': email,
+        'password': password,
+        'nickname': nickname,
+        'serviceTermsAgreed': true,
+        'privacyPolicyAgreed': true,
+        'marketingAgreed': marketingAgreed,
+      });
+
+  Future<AuthResult> _social(String provider, Map<String, dynamic> body) =>
+      _authCall('/api/auth/social/$provider', body);
+
+  Future<AuthResult> _authCall(String path, Map<String, dynamic> body) async {
+    final api = _requireApi();
+    final res = await api.post<Map<String, dynamic>>(path, data: body, auth: false);
+    await api.tokens.save(access: res!['accessToken'] as String, refresh: res['refreshToken'] as String);
+    final user = AppUser.fromJson(Map<String, dynamic>.from(res['user'] as Map));
+    _set(user);
+    return AuthResult(user: user, isNewUser: res['isNewUser'] as bool? ?? false);
+  }
+
+  /// 로그아웃 — 서버의 refresh 토큰 폐기 + 기기 토큰 삭제 + 소셜 SDK 세션 정리
   Future<void> signOut() async {
-    try {
-      await GoogleAuthService.instance.signOut();
-    } catch (_) {}
-    try {
-      await AppleAuthService.instance.signOut();
-    } catch (_) {}
-    if (Firebase.apps.isNotEmpty) {
-      await fb_auth.FirebaseAuth.instance.signOut();
+    final api = _api;
+    if (api != null) {
+      final refresh = await api.tokens.readRefresh();
+      if (refresh != null) {
+        try {
+          await api.post<void>('/api/auth/logout', data: {'refreshToken': refresh}, auth: false);
+        } catch (_) {
+          // 오프라인이어도 기기에서는 로그아웃한다
+        }
+      }
+      await api.tokens.clear();
     }
+    await _quietly(GoogleAuthService.instance.signOut);
+    await _quietly(KakaoAuthService.instance.signOut);
+    await _quietly(NaverAuthService.instance.signOut);
+    _set(null);
   }
 
-  /// 애플 앱스토어 심사 기준(Guideline 5.1.1(v)) 준수: 계정 즉시 영구 삭제 (회원 탈퇴)
+  /// 회원 탈퇴 — 서버에서 계정 비활성화 + 모든 기기 토큰 폐기. 실패하면 예외(로그아웃하지 않음).
   Future<void> deleteAccount() async {
-    final user = currentUser;
-    if (user != null) {
-      // 탈퇴 = 서버에 저장된 내 데이터도 함께 삭제 (실패하면 계정 삭제 전에 중단 — 데이터만 남지 않게).
-      await FirestoreUserDataRemote(FirebaseFirestore.instance).deleteAll(user.uid);
-      await user.delete();
+    final api = _api;
+    if (api != null && _current != null) {
+      await api.delete<void>('/api/users/me');
+      await api.tokens.clear();
     }
-    await signOut();
+    await _quietly(GoogleAuthService.instance.signOut);
+    await _quietly(KakaoAuthService.instance.signOut);
+    await _quietly(NaverAuthService.instance.signOut);
+    _set(null);
+  }
+
+  HaruchipApi _requireApi() {
+    final api = _api;
+    if (api == null) throw StateError('HaruchipApi 가 연결되지 않았습니다 (AuthService.configure).');
+    return api;
+  }
+
+  static Future<void> _quietly(Future<void> Function() f) async {
+    try {
+      await f();
+    } catch (_) {}
   }
 }

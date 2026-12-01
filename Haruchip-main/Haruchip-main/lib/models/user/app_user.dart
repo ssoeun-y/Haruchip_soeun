@@ -20,7 +20,7 @@ bool isValidBattleTag(String raw) {
 
 /// 하루칩 단일 표준 사용자 도메인 모델 (`AppUser`)
 ///
-/// 기존 `firebase_auth.User`, `AuthIdentity`, `BattleTagUser`, `LegalConsentState`로
+/// 기존 로그인 사용자, `AuthIdentity`, `BattleTagUser`, `LegalConsentState`로
 /// 분산되어 있던 회원 필드를 JPA `User` 엔티티 규격과 1:1로 통합한다.
 @immutable
 class AppUser {
@@ -44,13 +44,13 @@ class AppUser {
   static final DateTime _epochFallback =
       DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
-  /// 클라이언트/서버 호환 고유 ID (Firebase UID 또는 서버 User ID)
+  /// 하루칩 서버 사용자 ID (숫자 문자열, 예: "12")
   final String id;
 
   /// 이메일 주소
   final String email;
 
-  /// 소셜 로그인 제공자 ('google', 'apple', 'kakao', 'local' 등)
+  /// 로그인 제공자 ('google', 'kakao', 'naver', 'local')
   final String provider;
 
   /// 닉네임 (2~10자, 금칙어/공백 검증 필터 통과값)

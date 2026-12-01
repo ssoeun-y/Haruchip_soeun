@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../design_system/colors.dart';
@@ -68,7 +69,7 @@ class BabyProfileCardWidget extends StatelessWidget {
                 child: photoUrl != null
                     ? CircleAvatar(
                         radius: 24,
-                        backgroundImage: NetworkImage(photoUrl!),
+                        backgroundImage: protectedNetworkImage(photoUrl!),
                       )
                     : const CircleAvatar(
                         radius: 24,

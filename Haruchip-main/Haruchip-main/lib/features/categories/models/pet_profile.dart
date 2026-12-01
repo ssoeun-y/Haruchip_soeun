@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 
@@ -245,7 +246,7 @@ ImageProvider? getPetAvatarImageProvider(String? photoUrl) {
       return null;
     }
   } else if (photoUrl.startsWith('http')) {
-    return NetworkImage(photoUrl);
+    return protectedNetworkImage(photoUrl);
   } else {
     return AssetImage(photoUrl);
   }

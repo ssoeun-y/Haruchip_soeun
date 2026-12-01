@@ -9,7 +9,7 @@ Claude Code / Antigravity(리더 세션)는 작업 전 이 문서를 항상 먼�
 ## 다섯 칸 (핵심 규칙 — 한 장 요약)
 
 ① **이 폴더는 무엇을 하는 곳인가**
-하루칩(HaruChip) Flutter+Firebase 앱의 실제 개발 저장소. D-day 카운팅, 캘린더, 친구 약속 조율/정산 기능을 구현한다.
+하루칩(HaruChip) Flutter 앱 + Spring Boot/MariaDB 백엔드(`../haruchip-backend`)의 실제 개발 저장소. (2026-12-01 Firebase 완전 제거) D-day 카운팅, 캘린더, 친구 약속 조율/정산 기능을 구현한다.
 
 ② **자주 쓰는 자료는 어디에 있나**
 데이터 모델(§4) · 핵심 도메인 로직(§7) · 화면별 명세(§8) · 담당자 정의(§1) · 폴더 구조(§2)
@@ -39,12 +39,12 @@ Claude Code / Antigravity(리더 세션)는 작업 전 이 문서를 항상 먼�
 
 | 담당자 | 무엇을 맡나 | 손의 크기(읽기/쓰기) | 담당 폴더 |
 |---|---|---|---|
-| 소은 (도메인 + 보안 담당) | 카테고리 화면, 재회/기념일 로직, 꾸미기 시스템, AI 스케줄링, 캘린더 UI, 방 조율/정산 로직, **로그인 전체(카카오/애플/구글)**, **인앱결제/구독, Firestore 보안 규칙, 카카오페이/토스 송금 연결, 시크릿 관리** | 읽기 + 쓰기 | `lib/features/*`, `lib/design_system/`, `functions/src/*`, `lib/services/*`(auth/payment 포함), `firestore.rules`, `firestore.indexes.json`, `functions/.env` 관리 |
+| 소은 (도메인 + 보안 담당) | 카테고리 화면, 재회/기념일 로직, 꾸미기 시스템, AI 스케줄링, 캘린더 UI, 방 조율/정산 로직, **로그인 전체(카카오/네이버/구글)**, **인앱결제/구독, 백엔드 접근 제어(Spring Security), 카카오페이/토스 송금 연결, 시크릿 관리** | 읽기 + 쓰기 | `lib/features/*`, `lib/design_system/`, `lib/services/*`(api/auth/payment 포함), `../haruchip-backend/*`, `env/dev.json`·`android/social.properties`·`ios/Flutter/Secrets.xcconfig`·백엔드 `.env` 관리 |
 
 > (2026-10 갱신) 기존 "보안 담당" 역할은 소은에게 통합됐다. 보안 규칙·송금 코드도 같은 사람이 맡지만, §9 OWASP 체크리스트 자체 리뷰와 "판단 기준 세 줄"은 그대로 적용한다.
 
 - **쓰기는 각자 담당 폴더 안에서만.** 서브에이전트를 만들 때도 `tools`로 손 크기를 이 표대로 제한한다 (읽기 전용 담당자에게 파일 쓰기 도구를 주지 않는다)
-- 겹치는 파일(`pubspec.yaml`, 라우팅, `design_system/`, `firestore.rules`)을 고칠 땐 반드시 상대에게 알리고 진행
+- 겹치는 파일(`pubspec.yaml`, 라우팅, `design_system/`, 백엔드 API 규격)을 고칠 땐 반드시 상대에게 알리고 진행
 - 서브에이전트를 팀으로 묶어 부를 때: 배경(이 문서 요약)을 프롬프트에 충분히 적어준다 — 서브에이전트는 리더의 대화 기록을 물려받지 않는다
 
 ---
@@ -67,17 +67,16 @@ haruchip/                         # Flutter 앱(프론트엔드) 겸 레포 루�
 │   │   ├── settlement/       # 정산
 │   │   ├── friends/
 │   │   └── profile_settings/
-│   └── services/             # Firebase, 결제, 딥링크 등 외부 서비스 래퍼 (auth/, payment/ 포함)
+│   └── services/             # 하루칩 API 클라이언트(api/), 로그인(auth/), 결제, 딥링크 등 외부 서비스 래퍼
 ├── env/
 │   ├── dev.json.example      # ✅ 커밋 — 형식(키 이름)만 존재
 │   └── dev.json               # 🚫 .gitignore — 실제 값
 ├── pubspec.yaml
-├── functions/                    # Firebase Cloud Functions (백엔드 로직)
-│   ├── src/{aiScheduling, settlement, calendarSync}/
+├── android/social.properties     # 🚫 .gitignore — 카카오/네이버 키 (예시: social.properties.example)
+├── ios/Flutter/Secrets.xcconfig  # 🚫 .gitignore — 카카오/네이버 키 (예시: Secrets.xcconfig.example)
+../haruchip-backend/              # Spring Boot 3.5 + MariaDB 백엔드 (인증·데이터·모임방·친구·공유방·사진)
 │   ├── .env.example               # ✅ 커밋 — 형식만
 │   └── .env                       # 🚫 .gitignore — 실제 값
-├── firestore.rules
-├── firestore.indexes.json
 ├── CLAUDE.md                     # 본 문서
 └── .gitignore
 ```
@@ -90,24 +89,30 @@ haruchip/                         # Flutter 앱(프론트엔드) 겸 레포 루�
 
 ## 3. 시크릿(개인정보/토큰) 관리 원칙
 
-**절대 평문 커밋 금지**: 카카오/애플/구글 클라이언트 시크릿, Claude API 키, RevenueCat API 키, Firebase 서비스 계정 JSON, 카카오페이·토스 관련 값.
+**절대 평문 커밋 금지**: 카카오/네이버/구글 클라이언트 시크릿, JWT 서명 키, DB 비밀번호, Claude API 키, RevenueCat API 키, 카카오페이·토스 관련 값.
 
 ```
 # .gitignore 필수 항목
 env/dev.json
 env/prod.json
-functions/.env
+android/social.properties
+ios/Flutter/Secrets.xcconfig
 **/*serviceAccountKey.json
 **/*service-account*.json
 ```
 
 - 클라이언트(Flutter): `flutter run --dart-define-from-file=env/dev.json`로 빌드 시점 주입, `String.fromEnvironment(...)`로만 참조
-- Cloud Functions: `.env` + Functions v2 dotenv, 민감한 값은 Google Cloud Secret Manager 권장
+- 백엔드(Spring Boot): `../haruchip-backend/.env` → 환경변수(`JWT_SECRET`, `DB_PASSWORD`, `GOOGLE_CLIENT_IDS`, `KAKAO_APP_ID` 등). 운영은 배포 환경의 시크릿 저장소 사용
+- 소셜 SDK 네이티브 키: Android `android/social.properties`, iOS `ios/Flutter/Secrets.xcconfig` (둘 다 커밋 금지, `.example` 참고)
 - 새 시크릿은 `*.example`에 키 이름만 먼저 추가 → 실제 값은 별도 비공개 채널로 공유, 채팅/커밋에 값 자체를 남기지 않는다
 
 ---
 
-## 4. 데이터 모델 (Firestore)
+## 4. 데이터 모델
+
+> **(2026-12-01) Firestore → MariaDB 이전 완료.** 아래 Firestore 경로는 "원래 구조" 기록용이다.
+> 실제 저장 구조는 `../haruchip-backend/docs/schema.sql`, 매핑표·API 명세는 `../soyung.md` 참고.
+> 실시간 리스너 대신 클라이언트가 주기적으로 다시 불러온다(모임방 5초, 파트너 공유방 10초).
 
 ```
 users/{uid}
@@ -247,7 +252,7 @@ function calculateSettlement(payments, members) {
 
 | 화면 | 핵심 동작 |
 |---|---|
-| 온보딩 | 스플래시 → 권한요청 → 로그인 → 카테고리 선택(다중) → 대시보드 뷰모드 → 완료 화면 → 메인 셸(대시보드 탭) |
+| 온보딩 | 스플래시 → 로그인(가입 약관 동의 포함, 인증 성공 필수) → 권한요청 → 카테고리 선택(다중) → 완료 화면 → 메인 셸(대시보드 탭) |
 | 대시보드 | 인사 + 뷰모드 전환 + 카테고리 카드(전용/범용) + "+ 새 카테고리 추가하기" |
 | 캘린더 | 통합 미니뷰(하루칩/구글/네이버 색상 구분) + 날짜별 일정 + 등록 팝업 + "연동 설정"(→ 캘린더 연동 설정 화면) |
 | 일정·정산방 | 방 목록 → 방 상세(가능일 토글/추천/확정) → 정산(차액계산+딥링크) |
@@ -268,9 +273,9 @@ Flutter에서는 `GestureDetector`/`Dismissible` 패턴으로 동일 적용.
 
 ## 9. 보안 요구사항 — OWASP Top 10 대응 필수
 
-1. **Broken Access Control** — Firestore 규칙 기본 거부, 방 데이터는 참여자 UID만 read/write, 서버단에서 미승인 접근 차단
+1. **Broken Access Control** — 서버(Spring Security) 기본 거부, 방 데이터는 멤버만 read/write, 요청 본문의 userId 를 믿지 않고 토큰의 사용자 기준으로만 처리
 2. **Cryptographic Failures** — 토큰/개인정보 암호화 저장, 로그/코드에 평문 노출 금지
-3. **Injection** — Firestore 쿼리 파라미터 바인딩만, 외부 API 호출 시 입력 검증
+3. **Injection** — JPA 파라미터 바인딩만(문자열 SQL 조립 금지), 외부 API 호출 시 입력 검증
 4. **Insecure Design** — 정산/송금 위변조 가능성 사전 검토, 재회 삭제 30일 유예 유지
 5. **Security Misconfiguration** — 프로덕션에 테스트모드 전체허용 규칙 금지, 환경변수는 §3 방식만
 6. **Vulnerable Components** — `flutter pub outdated` 정기 점검
@@ -292,10 +297,10 @@ Flutter에서는 `GestureDetector`/`Dismissible` 패턴으로 동일 적용.
 
 ## 11. 작업 우선순위 (서브에이전트에게 순서대로 위임)
 
-1. Firebase 세팅 + §4 데이터 모델대로 Firestore 구조 생성
+1. ~~Firebase 세팅~~ → 하루칩 백엔드(MariaDB) 구축 완료 (2026-12-01)
 2. 온보딩 → 대시보드 → 카테고리 카드
 3. `calculateSettlement` Dart 포팅 + 정산 화면
-4. 방 상세(가능일 토글) — Firestore 실시간 동기화
+4. 방 상세(가능일 토글) — 서버 동기화 (`/api/rooms`, 5초 주기)
 5. 커플 재회/기념일 로직
 6. 색상 프리셋/프리미엄 커스텀
 7. 사진첩, 친구탐색, 공개/비공개, 딥링크 실연동

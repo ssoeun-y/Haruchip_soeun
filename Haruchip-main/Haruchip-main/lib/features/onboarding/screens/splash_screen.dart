@@ -1,12 +1,11 @@
 import 'dart:async';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../home/screens/main_shell_screen.dart';
 import '../../../services/storage/user_session.dart';
-import 'legal_consent_screen.dart';
+import 'login_screen.dart';
+import '../../../services/auth/auth_service.dart';
 
 /// 앱 시작 스플래시 화면 (자동 전환)
 ///
@@ -18,7 +17,7 @@ import 'legal_consent_screen.dart';
 /// - 별도의 '시작하기' 터치 버튼 없이, 1.8초~2.0초 간 부드러운 페이드인/아웃 후
 ///   자동으로 화면 전환:
 ///   * 기존 로그인 세션 유지 유저 -> 메인 대시보드([MainShellScreen])로 즉시 진입
-///   * 최초 진입 또는 미인증 유저 -> 온보딩 1단계([AppPermissionScreen])로 매끄럽게 연결
+///   * 최초 진입 또는 미인증 유저 -> 로그인 화면([LoginScreen])로 매끄럽게 연결
 class SplashScreen extends StatefulWidget {
   const SplashScreen({
     super.key,
@@ -111,11 +110,11 @@ class _SplashScreenState extends State<SplashScreen>
     } catch (_) {}
     if (!mounted) return;
     final loggedIn = widget.isLoggedIn ??
-        (Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null);
+        AuthService.instance.isLoggedIn;
 
     final Widget targetScreen = loggedIn
         ? const MainShellScreen()
-        : const LegalConsentScreen();
+        : const LoginScreen();
 
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(

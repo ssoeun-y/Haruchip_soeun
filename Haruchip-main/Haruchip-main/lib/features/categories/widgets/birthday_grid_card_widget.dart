@@ -1,3 +1,4 @@
+import '../../../services/api/protected_image.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 
@@ -118,7 +119,7 @@ boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 8
           imageProvider = MemoryImage(base64Decode(base64Content));
         } catch (_) {}
       } else {
-        imageProvider = NetworkImage(friend.photoUrl!);
+        imageProvider = protectedNetworkImage(friend.photoUrl!);
       }
 
       return Container(

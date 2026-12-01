@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -699,7 +698,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     }
   }
 
-  /// 회원 탈퇴 (애플 심사 필수 준수 - Guideline 5.1.1(v))
+  /// 회원 탈퇴 (앱스토어 계정 삭제 정책 준수 — 서버에서 계정 비활성화 + 모든 기기 로그아웃)
   Future<void> _handleDeleteAccount() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -723,7 +722,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         ),
         content: const Text(
           '정말로 하루칩을 탈퇴하시겠습니까?\n\n'
-          '모든 D-Day와 공유 방 데이터가 즉시 파기되며 복구할 수 없습니다.',
+          '계정이 즉시 비활성화되고 모든 기기에서 로그아웃되며, 이 계정으로 다시 로그인할 수 없습니다.',
           style: TextStyle(fontSize: 13.5, height: 1.45),
         ),
         actions: [
@@ -753,7 +752,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('계정이 영구히 삭제되었습니다.'),
+            content: Text('탈퇴가 완료되었습니다.'),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -776,8 +775,8 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
   String _resolveProviderLabel(String? providerId) {
     if (providerId == null || providerId.isEmpty) return '소셜 계정 연동됨';
     if (providerId.contains('google')) return 'Google 연동됨';
-    if (providerId.contains('apple')) return 'Apple 연동됨';
     if (providerId.contains('kakao')) return '카카오 연동됨';
+    if (providerId.contains('naver')) return '네이버 연동됨';
     return '소셜 계정 연동됨';
   }
 
@@ -840,11 +839,10 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                               shape: BoxShape.circle,
                             ),
                             alignment: Alignment.center,
-                            child: StreamBuilder<
-                                DocumentSnapshot<Map<String, dynamic>>>(
+                            child: StreamBuilder<Map<String, dynamic>?>(
                               stream: watchUserProfileDocument(appUser.id),
                               builder: (context, snapshot) {
-                                final remoteData = snapshot.data?.data();
+                                final remoteData = snapshot.data;
                                 final photoUrl =
                                     (remoteData?['profileImageUrl'] as String?) ??
                                         (remoteData?['photoUrl'] as String?) ??
@@ -891,11 +889,10 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                     ),
                     const SizedBox(width: 14),
                     Expanded(
-                      child: StreamBuilder<
-                          DocumentSnapshot<Map<String, dynamic>>>(
+                      child: StreamBuilder<Map<String, dynamic>?>(
                         stream: watchUserProfileDocument(appUser.id),
                         builder: (context, snapshot) {
-                          final remoteData = snapshot.data?.data();
+                          final remoteData = snapshot.data;
                           final liveNickname =
                               (remoteData?['nickname'] as String?) ??
                                   appUser.nickname;

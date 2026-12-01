@@ -585,21 +585,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ],
                   ),
                   const Divider(height: 24, color: Color(0xFFF3F4F6)),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      _buildSocialChip('카카오', '연동됨', const Color(0xFFFEE500), Colors.black87),
-                      _buildSocialChip('구글', '연동됨', const Color(0xFFEA4335), Colors.white),
-                      _buildSocialChip('애플', '연동됨', Colors.black, Colors.white),
-                      _buildSocialChip('네이버', '미연동', const Color(0xFFE5E7EB), const Color(0xFF6B7280)),
-                    ],
+                  // 실제 로그인한 방식만 '연동됨' — 하루칩 로그인은 카카오·네이버·구글 3종 (애플 제거)
+                  Builder(
+                    builder: (context) {
+                      final linked = ref.watch(currentUserProvider)?.provider;
+                      Widget chip(String key, String label, Color bg, Color fg) => linked == key
+                          ? _buildSocialChip(label, '연동됨', bg, fg)
+                          : _buildSocialChip(label, '미연동', AppColors.surfaceMuted, AppColors.protoSubtitle);
+                      return Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          chip('kakao', '카카오', AppColors.kakaoContainer, AppColors.kakaoLabel),
+                          chip('naver', '네이버', AppColors.naverGreen, AppColors.naverLabel),
+                          chip('google', '구글', AppColors.googleBorder, AppColors.googleLabel),
+                        ],
+                      );
+                    },
                   ),
                   const Divider(height: 24, color: Color(0xFFF3F4F6)),
                   Builder(
                     builder: (context) {
                       final currentUser = ref.watch(currentUserProvider);
-                      final email = currentUser?.email ?? currentUser?.displayName;
+                      final email = (currentUser?.email.isNotEmpty ?? false)
+                          ? currentUser!.email
+                          : currentUser?.fullHandle;
                       return Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
