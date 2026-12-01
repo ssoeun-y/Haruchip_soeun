@@ -863,3 +863,10 @@ cd ../haruchip-backend && set -a && source .env && set +a && ./gradlew bootRun
 - 브랜치: `feature/haruchip-backend-auth-20261202`. 실제 키 파일, 운영/리허설 비밀파일, 업로드/DB 백업, IDE 컴파일 산출물(bin/), 개인 루트 .vscode 설정은 포함하지 않는다. 백엔드 bin/ 제외 규칙을 추가했다.
 - 검증: 마지막 앱 코드 기준 백엔드 66/66, 실제 서버 시뮬레이션 97/97, Flutter 409 통과/기존 실패 44개 동일. 이번 보관 준비는 제외 규칙/기록만 변경했고, 키 파일 내용은 읽거나 출력하지 않았다. 커밋 대상에 금지 파일이 없으며 비밀키/인증 토큰 패턴 검사 및 소스 diff 형식 검사를 통과했다. 자동 생성 SQL의 후행 공백과 공식 gradlew.bat의 CRLF는 보존했다. 이미 리허설 DB에 적용한 Flyway V1은 체크섬 보존을 위해 공백도 변경하지 않았다.
 - 남은 제한: Chrome용 카카오 로그인은 구현되지 않았다. 설치된 SDK 2.1.0에서 현재 모바일용 loginWithKakaoAccount 호출은 웹 미지원이다. 실제 소셜 로그인에는 사용자 키/플랫폼 등록 및 Android/iOS 검증이 필요하고 기존 Google Client ID의 사용자 콘솔 소유권도 아직 미확인이다. 본 스냅샷은 운영 출시 승인이나 실제 서버 배포가 아니다.
+
+
+### §21 후속: 푸시 대상 변경 (2026-12-02)
+
+- 로컬 커밋 `10be291` 생성 후 origin(kimsoyoung000/Haruchip) 푸시는 GitHub 403으로 거부됐다. 로그인 계정 ssoeun-y에 원본 저장소의 push 권한이 없음은 연결된 GitHub 메타데이터에서도 확인했다.
+- 사용자가 대체 대상 `https://github.com/ssoeun-y/Haruchip_soeun`을 명시적으로 지정했다. 해당 저장소의 push 권한을 확인했다. 원래 origin은 유지하고 soeun 원격을 추가해 같은 feature 브랜치로 보관한다. 기존 main은 덮어쓰거나 강제 푸시하지 않는다.
+- 실제 키·데이터·백업 제외와 기존 검증 결과는 그대로다. 루트 .vscode는 개인 설정으로 미포함.

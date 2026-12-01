@@ -258,3 +258,5 @@ flutter run --dart-define-from-file=env/dev.json
 - 사용자가 현재 작업 push를 명시적으로 요청했다. `feature/haruchip-backend-auth-20261202`에 커밋하고 origin으로 푸시한다. main 직접 변경 금지 및 비밀파일 제외 규칙은 유지한다.
 - 최근 검증 수치: 백엔드 66/66, 시뮬레이션 97/97, Flutter 409/기존 실패 44. IDE 산출물/개인 설정/키/업로드/백업은 제외.
 - Chrome 카카오 로그인 미지원은 확인된 제한이며 이번 푸시에서 새로 웹 로그인 구현을 추가하지 않았다.
+
+- 푸시 대상 변경: origin은 ssoeun-y 계정 쓰기 권한 없음으로 403 거부. 사용자가 ssoeun-y/Haruchip_soeun 저장소를 대체 대상으로 지정했고 push 권한을 확인했다. origin을 유지하고 soeun 원격에 같은 feature 브랜치로 보관한다. soyung.md §21 후속 참고.
