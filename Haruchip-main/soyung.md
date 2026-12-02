@@ -870,3 +870,23 @@ cd ../haruchip-backend && set -a && source .env && set +a && ./gradlew bootRun
 - 로컬 커밋 `10be291` 생성 후 origin(kimsoyoung000/Haruchip) 푸시는 GitHub 403으로 거부됐다. 로그인 계정 ssoeun-y에 원본 저장소의 push 권한이 없음은 연결된 GitHub 메타데이터에서도 확인했다.
 - 사용자가 대체 대상 `https://github.com/ssoeun-y/Haruchip_soeun`을 명시적으로 지정했다. 해당 저장소의 push 권한을 확인했다. 원래 origin은 유지하고 soeun 원격을 추가해 같은 feature 브랜치로 보관한다. 기존 main은 덮어쓰거나 강제 푸시하지 않는다.
 - 실제 키·데이터·백업 제외와 기존 검증 결과는 그대로다. 루트 .vscode는 개인 설정으로 미포함.
+
+## 22. Windows PC 환경 준비 + 팀 결정 기록 + main 교체 (2026-12-02)
+
+- 무엇을:
+  - 로컬 `main`을 `feature/haruchip-backend-auth-20261202`로 교체 (소은 지시: "어차피 이걸로 update"). 폴더 구조가 달라(`Haruchip-main/Haruchip-main/`) 일반 merge는 충돌 수십 건이라 중단 후 교체. 교체 전 main(`c1d0f72`)은 태그 `backup/main-before-overwrite-20261202`로 보존하며 `origin/integrate/kim-ui`에도 남아 있다. `c1d0f72`의 계정 데이터 저장 파일(user_session, user_data_remote, user_scoped_local_store)이 새 구조에 있음을 확인.
+  - Windows PC에 JDK 21, MariaDB 13.1(서비스, **3306**), Android Studio 설치. 빈 `haruchip` DB와 계정, 이 PC용 키 파일 3개(git 제외) 생성. 백엔드 기동 확인. 에뮬레이터는 BIOS 가상화(SVM) 꺼짐으로 미기동.
+  - 소은 지시: 앞으로 작업 기록·결정은 **soyung.md에만** 남긴다 (HANDOFF.md는 수정하지 않음).
+  - 팀 결정 (HANDOFF §5의 미정 항목, 2026-12-02 소은 확정):
+
+    | 항목 | 결정 | 구현 상태 |
+    |---|---|---|
+    | 탈퇴한 방장의 방 | 현행 유지 — 가장 먼저 들어온 멤버에게 위임, 없으면 방 삭제 | 구현됨 (`AccountCleanupService`) |
+    | 탈퇴 회원 데이터 영구 파기 | 탈퇴 **15일 이후** 영구 파기 | 미구현 — 파기 배치 필요 |
+    | 같은 이메일 소셜/이메일 계정 | **자동 연결** | 미구현 (`AuthService`). 계정 탈취 방지를 위해 양쪽 모두 제공자가 인증한 이메일일 때만 연결, 테스트 2개 이상 (CLAUDE.md §9) |
+    | 로그인 기록 보관 | **30일** | 미구현 — 삭제 배치 필요 |
+
+  - 범위 결정: 위젯은 **해야 함**. 외부 캘린더 연동은 **Google, Naver** 두 가지.
+  - 다음 우선순위: 로그인 확인 → 카테고리·일정·휴지통 CRUD API (서버 `haruchip-backend`에 추가 + 앱 연동) → 서버 배포 → TASK.md A/B/C.
+- 왜: 다른 PC에서도 개발을 이어가기 위해, 그리고 미정 정책을 확정해 다음 구현 범위를 정하기 위해.
+- 검증 결과: 코드 변경 없음(문서만). 백엔드 기동·DB 테이블 16개 생성 확인. 실제 소셜 로그인은 아직 미확인(기기 없음). 정책 4건 중 3건(15일 파기, 자동 연결, 30일 보관)은 아직 미구현.
