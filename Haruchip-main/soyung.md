@@ -1104,5 +1104,20 @@ TASK.md §1 형식. 분류: **[구현됨] [부분구현] [미구현] [버그]**.
 | 테스트가 잡은 UI 버그 | 꾸미기 화면 카드 배경이 ListTile 터치 물결을 가림 → Material 카드로 수정 |
 | Flutter 전체 | **431 통과 / 44 실패 / 0 skip** — 실패 44개 기준선과 이름까지 동일, 새 실패 0 |
 | `flutter analyze` | 오류 0 |
-| **Android 빌드 (Kotlin 컴파일·리소스)** | **미확인** — Windows "개발자 모드"가 꺼져 있어 플러그인 빌드 불가. 켠 뒤 `flutter build apk --debug`로 확인 필요 |
+| **Android 빌드 (Kotlin 컴파일·리소스)** | **통과** — `app-debug.apk` 생성, 최종 Manifest에 위젯 receiver 2개 포함 확인. 단 아래 26-4의 **임시** 빌드 설정으로만 확인 |
 | 실제 홈 화면 표시 | 미확인 (에뮬레이터 안 켜짐 — BIOS 가상화) |
+
+### 26-4. ⚠️ 원래부터 Android 빌드가 안 되는 상태 (위젯과 무관, 아직 안 고침)
+
+이 PC(Flutter 3.47.6)에서 `flutter build apk`가 위젯 추가 **전부터** 실패하는 설정이었다. Mac(Flutter 3.50.1)도 같을 가능성이 높다 (HANDOFF: 실기기 빌드는 한 번도 안 해 봄).
+
+| 항목 | 지금 프로젝트 | Flutter가 요구하는 최소 |
+|---|---|---|
+| Gradle (`android/gradle/wrapper/gradle-wrapper.properties`) | 8.3 | 8.14 |
+| Android Gradle Plugin (`android/settings.gradle`) | 8.1.0 | 8.11.1 |
+| Kotlin (`android/settings.gradle`) | 1.8.22 | 2.2.20 |
+| 빌드용 Java | Flutter가 Android Studio 내장 Java 25 사용 → Gradle 8.3과 호환 안 됨 | Java 21 권장 |
+
+- 위젯 코드 확인은 **커밋하지 않는 임시 변경**(Gradle 8.14.3 / AGP 8.11.1 / Kotlin 2.2.20, Java 21로 `./gradlew assembleDebug`)으로 했고, 확인 후 원래대로 되돌렸다.
+- 이 PC 전용 조치(커밋 대상 아님): Windows 개발자 모드 켬(소은 승인), Android SDK `platforms/android-37` → `android-37.0` 연결(새 SDK 이름 형식을 예전 빌드 도구가 못 찾아서).
+- **결정 필요**: 위 3개 버전 업그레이드를 커밋할지 (팀 전체 Android 빌드 설정이 바뀜 — 공유 파일이라 김소영에게도 알려야 함). Flutter의 Java 설정(`flutter config --jdk-dir`)은 전역 설정이라 손대지 않음.
