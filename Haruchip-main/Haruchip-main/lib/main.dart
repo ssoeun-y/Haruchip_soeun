@@ -12,6 +12,7 @@ import 'services/api/haruchip_api.dart';
 import 'services/api/token_store.dart';
 import 'services/auth/auth_service.dart';
 import 'services/auth/kakao_auth_service.dart';
+import 'services/storage/item_sync_remote.dart';
 import 'services/storage/local_store.dart';
 import 'services/storage/user_data_remote.dart';
 import 'services/storage/user_scoped_local_store.dart';
@@ -71,9 +72,14 @@ void main() async {
   final container = ProviderContainer(
     overrides: [
       baseLocalStoreProvider.overrideWithValue(SharedPrefsLocalStore(prefs)),
-      userDataRemoteProvider.overrideWithValue(ApiUserDataRemote(api)),
-      // 카테고리/일정/휴지통은 로그인한 계정별로 분리 저장하고 서버
-      // `/api/users/me/app-data`에 동기화한다. 계정이 바뀌면 이 Provider가 새로
+      // 카테고리·일정·휴지통은 항목별 API(`/api/users/me/{categories,schedules,trash}`),
+      // 나머지 설정은 `/api/users/me/app-data` 덩어리 저장 (soyung.md §25)
+      userDataRemoteProvider.overrideWithValue(ItemSyncUserDataRemote(
+        legacy: ApiUserDataRemote(api),
+        transport: ApiItemSyncTransport(api),
+      )),
+      // 카테고리/일정/휴지통은 로그인한 계정별로 분리 저장하고 서버에
+      // 동기화한다. 계정이 바뀌면 이 Provider가 새로
       // 만들어져 저장된 데이터로 다시 그려진다.
       localStoreProvider.overrideWith(
         (ref) => UserScopedLocalStore(
