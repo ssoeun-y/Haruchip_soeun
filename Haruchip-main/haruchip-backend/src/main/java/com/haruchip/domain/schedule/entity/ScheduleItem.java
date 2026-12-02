@@ -123,6 +123,19 @@ public class ScheduleItem extends ClientIdEntity {
         this.detail = detail;
     }
 
+    /** 항목별 동기화 API — 앱 PlanItem 문서로 교체. 정규 컬럼은 조회용, 원본은 detail 에 그대로 보관 */
+    public void replaceFromPlan(String categoryId, String title, LocalDateTime startAt, LocalDateTime endAt,
+                                boolean allDay, String categoryKey, Map<String, Object> detail) {
+        this.categoryId = categoryId;
+        this.title = title;
+        this.startAt = startAt;
+        this.endAt = (endAt == null || endAt.isBefore(startAt)) ? startAt : endAt;
+        this.allDay = allDay;
+        this.categoryKey = categoryKey == null ? "plan" : categoryKey;
+        this.planItemId = getId();
+        this.detail = detail;
+    }
+
     public void softDelete(LocalDateTime now) {
         this.deleted = true;
         this.deletedAt = now;

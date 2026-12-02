@@ -60,6 +60,10 @@ public enum ErrorCode {
     SHARED_ROOM_NOT_FOUND(HttpStatus.NOT_FOUND, "S001", "공유방을 찾을 수 없습니다."),
     SHARED_ROOM_CONFLICT(HttpStatus.CONFLICT, "S002", "다른 사람이 먼저 수정했습니다. 새로고침 후 다시 시도해주세요."),
 
+    // 항목별 데이터 (카테고리·일정·휴지통)
+    ITEM_ID_CONFLICT(HttpStatus.CONFLICT, "D001", "이미 사용 중인 항목 ID입니다. 새 항목으로 다시 저장해주세요."),
+    TOO_MANY_ITEMS(HttpStatus.BAD_REQUEST, "D002", "한 번에 저장할 수 있는 항목 수를 넘었습니다. 나눠서 저장해주세요."),
+
     // 파일
     FILE_INVALID(HttpStatus.BAD_REQUEST, "FL01", "jpg, png, webp, gif 이미지만 업로드할 수 있습니다."),
     FILE_QUOTA_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "FL04", "업로드 한도를 넘었어요. 내일 다시 시도해주세요."),

@@ -78,6 +78,18 @@ public class TrashItem extends ClientIdEntity {
         this.authorName = authorName;
     }
 
+    /** 항목별 동기화 API — 앱 TrashItem 문서로 교체 */
+    public void replace(TrashEntityType entityType, String originalTitle, LocalDateTime deletedAt,
+                        Map<String, Object> originalData, String categoryKey, String roomId, String authorName) {
+        this.entityType = entityType;
+        this.originalTitle = originalTitle;
+        this.deletedAt = deletedAt;
+        this.originalData = originalData;
+        this.categoryKey = categoryKey;
+        this.roomId = roomId;
+        this.authorName = authorName;
+    }
+
     public LocalDateTime purgeAt() {
         return deletedAt.plusDays(RETENTION_DAYS);
     }

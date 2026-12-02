@@ -24,5 +24,7 @@ public interface ScheduleItemRepository extends JpaRepository<ScheduleItem, Stri
 
     List<ScheduleItem> findAllByUserIdAndCategoryIdAndDeletedFalse(Long userId, String categoryId);
 
+    List<ScheduleItem> findAllByUserIdAndDeletedFalseOrderByStartAtAscIdAsc(Long userId);
+
     Optional<ScheduleItem> findByIdAndUserId(String id, Long userId);
 }

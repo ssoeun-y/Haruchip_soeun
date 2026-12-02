@@ -98,6 +98,22 @@ public class Category extends ClientIdEntity {
         if (metadata != null) this.metadata = metadata;
     }
 
+    /** 항목별 동기화 API — 앱 문서 전체로 교체 (null 도 그대로 반영: 앱에서 지운 값은 서버에서도 지운다) */
+    public void replace(String categoryKey, String name, String icon, Map<String, Object> typography,
+                        Map<String, Object> background, Map<String, Object> metadata,
+                        boolean dashboardHidden, LocalDateTime hiddenAt, boolean deleted, LocalDateTime deletedAt) {
+        this.categoryKey = categoryKey;
+        this.name = name;
+        this.icon = icon;
+        this.typography = typography;
+        this.background = background;
+        this.metadata = metadata;
+        this.dashboardHidden = dashboardHidden;
+        this.hiddenAt = dashboardHidden ? hiddenAt : null;
+        this.deleted = deleted;
+        this.deletedAt = deleted ? deletedAt : null;
+    }
+
     public void hideFromDashboard(boolean hidden, LocalDateTime now) {
         this.dashboardHidden = hidden;
         this.hiddenAt = hidden ? now : null;
