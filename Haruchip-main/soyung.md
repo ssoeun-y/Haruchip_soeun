@@ -1067,3 +1067,42 @@ TASK.md §1 형식. 분류: **[구현됨] [부분구현] [미구현] [버그]**.
 - 오프라인에서 고친 내용은 다음 로그인 때 서버 값이 우선 (기존과 같은 한계).
 - 서버 카테고리 `createdAt`은 서버 기록 시각으로 바뀐다. 앱은 카테고리 createdAt을 화면 계산에 쓰지 않음을 확인.
 - 옛 덩어리 데이터 정리(삭제)는 아직 안 함 — 한동안 문제없으면 별도로 정리.
+
+## 26. 버그 3개 수정 + Android 홈 화면 위젯(아이콘·사진 꾸미기) (2026-12-02)
+
+### 26-1. 버그 3개 (§23 감사에서 발견)
+
+| 버그 | 무엇이 문제였나 | 고친 내용 |
+|---|---|---|
+| 외부 캘린더 가짜 성공 | 실제 요청 0건인데 "구글/네이버 캘린더에 성공적으로 자동 전송되었습니다" 반환. 연결 상태도 기본 `true`라 OAuth 없이 항상 "연결됨" | 실제 API 구현 전(`realApiImplemented = false`)엔 **"아직 준비 중이에요. 일정은 하루칩에 저장됐어요"**(isSuccess=false). 연결 상태 기본값 `false`. 날짜·반복·알림 변환 코드는 그대로 둠 (`external_calendar_push_service.dart`) |
+| 수동 동기화 가짜 완료 | 설정·프로필 설정 두 화면에서 0.9초 기다린 뒤 "동기화 완료" | 사실대로 "구글·네이버 캘린더 연동은 아직 준비 중이에요. 하루칩 일정은 계정에 자동 저장되고 있어요" (`settings_screen.dart`, `profile_settings_screen.dart`) |
+| 탈퇴 안내 문구 | "즉시 영구 삭제" (서버는 Soft Delete, 확정 정책은 15일 후 파기) | 두 화면 모두 "계정 즉시 비활성화 + 데이터는 **15일 후** 영구 삭제" |
+
+- 테스트: 가짜 성공을 기대하던 기존 테스트 1개(`external_calendar_push_service_test.dart`)를 "준비 중 반환"으로 바로잡음(지우거나 skip 하지 않음). §24에서 skip 해 둔 실제 전송 검증 테스트 2개를 **켰다** → 이제 "요청 없이 성공" 회귀를 막는다.
+- ⚠️ 남은 일: 탈퇴 15일 후 실제 파기 배치는 아직 없다(§22). 문구가 약속한 대로 지워지게 **출시 전 배치 구현 필수**.
+
+### 26-2. Android 홈 화면 위젯
+
+| 위젯 | 내용 |
+|---|---|
+| 2x2 `HaruchipDdayWidget` | 대표 D-Day 1개 + 고른 아이콘(하루칩 아이콘 117개 또는 내 사진) + 배경 사진(선택) |
+| 4x2 `HaruchipListWidget` | 다가오는 D-Day 최대 4개 + 고른 아이콘 |
+
+- **꾸미기 화면** `lib/features/widgets/screens/home_widget_settings_screen.dart` — 위젯 시뮬레이터 오른쪽 위 "내 위젯 꾸미기"에서 진입. 보여줄 D-Day(자동=가장 가까운 것 / 직접 선택), 아이콘(기존 `showHaruChipIconPicker` 재사용 → 아이콘 탭·사진 탭 둘 다), 2x2 배경 사진(앨범, 800px로 줄여 저장), 미리보기.
+- **자동 갱신**: `main.dart`에서 일정·위젯 설정이 바뀔 때마다 위젯 갱신 (Android에서만, 같은 내용이면 건너뜀). 위젯엔 날짜(`yyyy-MM-dd`)를 넘기고 **네이티브가 직접 D-Day 계산** + 1시간마다 갱신 → 앱을 안 열어도 자정 지나면 숫자가 바뀜.
+- **아이콘**: 네이티브 위젯은 SVG를 못 그려서 앱이 PNG로 렌더링해 넘김. 사진은 기존 샌드박스 경로 검증(`HaruChipIconSandbox`, 경로 조작 차단)을 통과한 파일만. 레지스트리에 없는 키는 기본 칩.
+- **설정 저장**: 이 기기에만 (`haruchip.device.homeWidget.v1`, 계정 동기화 키 목록에 넣지 않음 — 사진 경로는 기기마다 다름).
+- **네이티브 파일**: `android/app/src/main/kotlin/com/haruchip/app/Haruchip{Dday,List}Widget.kt`, `HaruchipWidgetSupport.kt`(D-Day 계산, 큰 사진 축소 로딩), `res/layout/haruchip_widget_*.xml`, `res/xml/haruchip_widget_*_info.xml`, `res/drawable/haruchip_widget_{bg,scrim}.xml`(코너 20dp, primaryMuted), `res/values/haruchip_widget.xml`, `AndroidManifest.xml` receiver 2개(exported=false).
+- **공유 파일 변경 알림**: `pubspec.yaml`에 `home_widget: ^0.10.0` 추가. `pubspec.lock`은 home_widget 항목만 반영해 커밋(이 PC Flutter 버전 때문에 생긴 `test_api`/`listen` 변동은 제외).
+- 잠금화면 위젯: Android엔 표준이 없음 → iOS 전용. **iOS WidgetKit은 Mac·Xcode 필요라 아직 없음** (꾸미기 화면에 "iPhone 위젯은 준비 중" 안내).
+
+### 26-3. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| 새 위젯 테스트 `test/features/widgets/home_widget_test.dart` | **9개 통과** — 자동 선택·지난 일정/N일째 제외·4개 제한, 고른 일정·삭제 시 자동 복귀, 빈 목록, 아이콘/사진 키 화이트리스트(경로 조작 차단), 설정 왕복, SVG→PNG/사진 경로/중복 전송 생략, 샌드박스 밖 사진 차단, 플러그인 없는 환경, 꾸미기 화면 선택·저장·기본값 복원 |
+| 테스트가 잡은 UI 버그 | 꾸미기 화면 카드 배경이 ListTile 터치 물결을 가림 → Material 카드로 수정 |
+| Flutter 전체 | **431 통과 / 44 실패 / 0 skip** — 실패 44개 기준선과 이름까지 동일, 새 실패 0 |
+| `flutter analyze` | 오류 0 |
+| **Android 빌드 (Kotlin 컴파일·리소스)** | **미확인** — Windows "개발자 모드"가 꺼져 있어 플러그인 빌드 불가. 켠 뒤 `flutter build apk --debug`로 확인 필요 |
+| 실제 홈 화면 표시 | 미확인 (에뮬레이터 안 켜짐 — BIOS 가상화) |

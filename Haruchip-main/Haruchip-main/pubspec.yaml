@@ -51,6 +51,7 @@ dependencies:
   path: ^1.9.1
   permission_handler: ^13.0.2
   url_launcher: ^6.3.3
+  home_widget: ^0.10.0
 
 dev_dependencies:
   flutter_test:

@@ -27,7 +27,9 @@ void main() {
       expect(fallbackColor, '1'); // Lavender
     });
 
-    test('Pushing PlanItem with google: true and naver: true returns push results', () async {
+    // (2026-12-02 수정) 예전엔 "모두 성공"을 기대했지만, 실제 API 호출 없이 성공을 반환하던 버그였다 (soyung.md §24·§26).
+    // 실제 연동 전에는 두 결과 모두 "준비 중"(isSuccess=false)이어야 한다.
+    test('Pushing PlanItem with google: true and naver: true returns honest not-ready results', () async {
       final item = PlanItem(
         id: 'test-push-1',
         title: '커플 기념일 데이트',
@@ -43,7 +45,9 @@ void main() {
       );
 
       expect(results, hasLength(2));
-      expect(results.every((r) => r.isSuccess), isTrue);
+      expect(results.any((r) => r.isSuccess), isFalse);
+      expect(results.every((r) => r.message.contains('준비 중')), isTrue);
+      expect(results.every((r) => !r.message.contains('성공')), isTrue);
       expect(results.any((r) => r.targetService == 'google'), isTrue);
       expect(results.any((r) => r.targetService == 'naver'), isTrue);
     });

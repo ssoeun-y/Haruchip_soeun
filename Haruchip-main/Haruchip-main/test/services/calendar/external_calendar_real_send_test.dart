@@ -33,9 +33,8 @@ class _BlockedHttpClient implements HttpClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// TODO(§23-4): 실제 Google Calendar v3 / 네이버 캘린더 API 연동 후 skip 제거.
-/// 현재 구현은 요청 없이 가짜 이벤트 ID 로 성공을 반환하므로 이 테스트는 실패한다 (2026-12-02 확인).
-const _notImplemented = '외부 캘린더 실제 전송 미구현 — soyung.md §23-4 (구현 후 skip 제거)';
+/// (2026-12-02 §26) 가짜 성공을 없앴으므로 skip 해제 — 이제 "요청 없이 성공" 회귀를 막는 테스트.
+/// 실제 연동을 구현하면 성공 시 googleapis.com / naver.com 요청이 기록되는지 그대로 검증한다.
 
 void main() {
   final item = PlanItem(
@@ -61,7 +60,7 @@ void main() {
       expect(overrides.attempts.where((a) => a.contains('googleapis.com')), isNotEmpty,
           reason: '요청 없이 성공을 반환함 (가짜 성공). 기록: ${overrides.attempts}');
     }
-  }, skip: _notImplemented);
+  });
 
   test('네이버: 성공을 반환하면 openapi.naver.com 으로 요청이 나가야 한다', () async {
     final overrides = _RecordingHttpOverrides();
@@ -78,5 +77,5 @@ void main() {
       expect(overrides.attempts.where((a) => a.contains('naver.com')), isNotEmpty,
           reason: '요청 없이 성공을 반환함 (가짜 성공). 기록: ${overrides.attempts}');
     }
-  }, skip: _notImplemented);
+  });
 }

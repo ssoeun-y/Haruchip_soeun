@@ -6,6 +6,7 @@ import '../../../design_system/typography.dart';
 import '../../couple/providers/couple_provider.dart';
 import '../../plan/models/plan_item.dart';
 import '../../plan/providers/plan_provider.dart';
+import 'home_widget_settings_screen.dart';
 
 /// 모바일 OS 표준 위젯 규격 (잠금화면, 2x2, 4x2) 시뮬레이터 & 미리보기 화면
 class WidgetSimulatorScreen extends ConsumerStatefulWidget {
@@ -45,6 +46,16 @@ class _WidgetSimulatorScreenState extends ConsumerState<WidgetSimulatorScreen> {
             color: AppColors.protoHeading,
           ),
         ),
+        actions: [
+          TextButton.icon(
+            key: const Key('open-home-widget-settings'),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const HomeWidgetSettingsScreen()),
+            ),
+            icon: const Icon(Icons.brush_rounded, size: 18, color: AppColors.primary),
+            label: const Text('내 위젯 꾸미기', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold)),
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),

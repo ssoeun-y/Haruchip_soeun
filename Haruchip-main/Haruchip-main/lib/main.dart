@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +10,9 @@ import 'core/theme/app_font_settings_provider.dart';
 import 'design_system/colors.dart';
 import 'features/calendar/data/room_remote.dart';
 import 'features/onboarding/screens/splash_screen.dart';
+import 'features/widgets/logic/home_widget_data.dart';
+import 'features/widgets/providers/home_widget_provider.dart';
+import 'features/widgets/services/home_widget_sync_service.dart';
 import 'models/user/app_user.dart';
 import 'services/api/haruchip_api.dart';
 import 'services/api/token_store.dart';
@@ -100,6 +106,20 @@ void main() async {
             .map((u) => u == null ? null : AuthIdentity.fromAppUser(u)),
       );
   runApp(UncontrolledProviderScope(container: container, child: const HaruChipApp()));
+  _startHomeWidgetSync(container);
+}
+
+/// 일정·위젯 설정이 바뀔 때마다 Android 홈 화면 위젯을 갱신한다 (soyung.md §26).
+/// iOS(WidgetKit)는 아직 없어서 Android 에서만 동작한다. 갱신은 한 번에 하나씩 순서대로.
+void _startHomeWidgetSync(ProviderContainer container) {
+  if (kIsWeb || !Platform.isAndroid) return;
+  final service = HomeWidgetSyncService();
+  var chain = Future<void>.value();
+  container.listen<HomeWidgetSnapshot>(
+    homeWidgetSnapshotProvider,
+    (_, next) => chain = chain.then((_) => service.push(next)),
+    fireImmediately: true,
+  );
 }
 
 class HaruChipApp extends ConsumerWidget {

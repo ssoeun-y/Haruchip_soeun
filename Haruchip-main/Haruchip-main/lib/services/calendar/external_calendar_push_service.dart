@@ -63,8 +63,18 @@ class ExternalCalendarPushService {
   static final ExternalCalendarPushService instance =
       ExternalCalendarPushService._();
 
-  bool isGoogleConnected = true;
-  bool isNaverConnected = true;
+  /// 실제 OAuth 연결 상태. 캘린더 권한 로그인·토큰 저장이 아직 없으므로 기본은 "연결 안 됨" (soyung.md §26).
+  /// (예전엔 기본 true 라 OAuth 없이도 항상 연결된 것처럼 동작했다)
+  bool isGoogleConnected = false;
+  bool isNaverConnected = false;
+
+  /// 구글 Calendar v3 / 네이버 캘린더 API 실제 호출이 구현됐는지. 구현 전에는 절대 "성공"을 반환하지 않는다.
+  static const bool realApiImplemented = false;
+
+  static const _googleNotReady =
+      CalendarPushResult(isSuccess: false, targetService: 'google', message: '구글 캘린더 연동은 아직 준비 중이에요. 일정은 하루칩에 저장됐어요.');
+  static const _naverNotReady =
+      CalendarPushResult(isSuccess: false, targetService: 'naver', message: '네이버 캘린더 연동은 아직 준비 중이에요. 일정은 하루칩에 저장됐어요.');
   String selectedGoogleCalendarId = 'primary';
   String selectedNaverCalendarId = 'default';
   SyncInterval syncInterval = SyncInterval.realtime;
@@ -230,17 +240,17 @@ class ExternalCalendarPushService {
     RepeatConfig? repeatConfig,
   }) async {
     try {
+      if (!realApiImplemented) return _googleNotReady;
       if (!isGoogleConnected) {
         return const CalendarPushResult(
           isSuccess: false,
           targetService: 'google',
           requiresReauth: true,
-          message: '구글 캘린더 OAuth 토큰이 만료되어 재인증이 필요합니다. 하루칩 로컬에 안전하게 우선 저장되었습니다.',
+          message: '구글 캘린더가 연결되어 있지 않아요. 일정은 하루칩에 저장됐어요.',
         );
       }
 
       final colorId = mapCategoryToGoogleColorId(categoryKey ?? 'plan', colorHex: colorHex);
-      final eventId = 'google_ev_${DateTime.now().microsecondsSinceEpoch}';
       final formattedStart = formatKstDate(startDate, isAllDay: isAllDay);
       final formattedEnd = formatKstDate(endDate ?? startDate, isAllDay: isAllDay);
       final rrule = repeatConfig != null ? buildRRule(repeatConfig) : null;
@@ -267,12 +277,8 @@ class ExternalCalendarPushService {
         name: 'Haruchip.CalendarSync',
       );
 
-      return CalendarPushResult(
-        isSuccess: true,
-        targetService: 'google',
-        pushedEventId: eventId,
-        message: '구글 캘린더($calendarId)에 "$title" 일정이 성공적으로 자동 전송되었습니다.',
-      );
+      // TODO(§26): Google Calendar v3 events.insert 실제 호출 (payload 변환까지만 구현됨). 호출 성공 시에만 isSuccess: true.
+      return _googleNotReady;
     } catch (e) {
       return CalendarPushResult(
         isSuccess: false,
@@ -294,16 +300,16 @@ class ExternalCalendarPushService {
     RepeatConfig? repeatConfig,
   }) async {
     try {
+      if (!realApiImplemented) return _naverNotReady;
       if (!isNaverConnected) {
         return const CalendarPushResult(
           isSuccess: false,
           targetService: 'naver',
           requiresReauth: true,
-          message: '네이버 캘린더 연동이 해제되어 재인증이 필요합니다. 하루칩 로컬에 안전하게 우선 저장되었습니다.',
+          message: '네이버 캘린더가 연결되어 있지 않아요. 일정은 하루칩에 저장됐어요.',
         );
       }
 
-      final eventId = 'naver_ev_${DateTime.now().microsecondsSinceEpoch}';
       final formattedStart = formatKstDate(startDate, isAllDay: isAllDay);
       final formattedEnd = formatKstDate(endDate ?? startDate, isAllDay: isAllDay);
       final rrule = repeatConfig != null ? buildRRule(repeatConfig) : null;
@@ -324,12 +330,8 @@ class ExternalCalendarPushService {
         name: 'Haruchip.CalendarSync',
       );
 
-      return CalendarPushResult(
-        isSuccess: true,
-        targetService: 'naver',
-        pushedEventId: eventId,
-        message: '네이버 캘린더($calendarId)에 "$title" 일정이 성공적으로 자동 전송되었습니다.',
-      );
+      // TODO(§26): 네이버 캘린더 API 실제 호출 (payload 변환까지만 구현됨). 호출 성공 시에만 isSuccess: true.
+      return _naverNotReady;
     } catch (e) {
       return CalendarPushResult(
         isSuccess: false,

@@ -56,7 +56,8 @@ class ProfileSettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
-  bool _isSyncing = false;
+  // 외부 캘린더 실제 연동 시 전송 중 표시용 (§26: 지금은 전송이 없어 항상 false)
+  final bool _isSyncing = false;
 
   // 모임 공유 캘린더 알림 & 화면 잠금 토글 상태
   bool _groupSharedAlarmEnabled = true;
@@ -283,15 +284,12 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     );
   }
 
-  /// 외부 캘린더 즉시 수동 동기화
+  /// 외부 캘린더 수동 동기화 — (2026-12-02 §26) 실제 연동 전까지 가짜 "동기화 완료" 대신 사실대로 안내
   Future<void> _triggerManualSync() async {
-    setState(() => _isSyncing = true);
-    await Future.delayed(const Duration(milliseconds: 900));
     if (!mounted) return;
-    setState(() => _isSyncing = false);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('구글/네이버 캘린더와 모든 D-Day 및 일정이 동기화되었습니다.'),
+        content: Text('구글·네이버 캘린더 연동은 아직 준비 중이에요. 하루칩 일정은 계정에 자동 저장되고 있어요.'),
         behavior: SnackBarBehavior.floating,
         duration: Duration(seconds: 2),
       ),
@@ -722,7 +720,8 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         ),
         content: const Text(
           '정말로 하루칩을 탈퇴하시겠습니까?\n\n'
-          '계정이 즉시 비활성화되고 모든 기기에서 로그아웃되며, 이 계정으로 다시 로그인할 수 없습니다.',
+          '계정이 즉시 비활성화되고 모든 기기에서 로그아웃되며, 이 계정으로 다시 로그인할 수 없습니다.\n'
+          '등록된 모든 D-Day, 카테고리, 메모 및 사진 데이터는 15일 후 영구 삭제되며 복구할 수 없습니다.',
           style: TextStyle(fontSize: 13.5, height: 1.45),
         ),
         actions: [
