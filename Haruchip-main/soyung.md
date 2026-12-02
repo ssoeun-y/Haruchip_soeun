@@ -1121,3 +1121,6 @@ TASK.md §1 형식. 분류: **[구현됨] [부분구현] [미구현] [버그]**.
 - 위젯 코드 확인은 **커밋하지 않는 임시 변경**(Gradle 8.14.3 / AGP 8.11.1 / Kotlin 2.2.20, Java 21로 `./gradlew assembleDebug`)으로 했고, 확인 후 원래대로 되돌렸다.
 - 이 PC 전용 조치(커밋 대상 아님): Windows 개발자 모드 켬(소은 승인), Android SDK `platforms/android-37` → `android-37.0` 연결(새 SDK 이름 형식을 예전 빌드 도구가 못 찾아서).
 - **결정 필요**: 위 3개 버전 업그레이드를 커밋할지 (팀 전체 Android 빌드 설정이 바뀜 — 공유 파일이라 김소영에게도 알려야 함). Flutter의 Java 설정(`flutter config --jdk-dir`)은 전역 설정이라 손대지 않음.
+- **→ 결정 (2026-12-02, 소은 "이렇게 해서 push"): 업그레이드 반영.** Gradle 8.14.3 / AGP 8.11.1 / Kotlin 2.2.20 커밋 (`gradle-wrapper.properties`, `settings.gradle` 두 파일만, `gradle.properties` 변경 없음). Java 21로 `./gradlew assembleDebug` 다시 통과 확인.
+  - **김소영에게 알릴 것**: Android 빌드 설정이 바뀌었다. 처음 빌드 때 Gradle 8.14.3을 새로 내려받는다.
+  - Gradle 8.14는 **Java 25에서 못 돈다.** `flutter build apk`가 Android Studio 내장 Java 25를 쓰면 실패하므로, 각 PC에서 `flutter config --jdk-dir=<Java 21 경로>`를 한 번 실행해야 한다 (전역 설정이라 Claude는 실행하지 않음). 이 PC의 Java 21: `C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot`.
