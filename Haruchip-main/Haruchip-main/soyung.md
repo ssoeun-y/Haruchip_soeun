@@ -1124,3 +1124,55 @@ TASK.md §1 형식. 분류: **[구현됨] [부분구현] [미구현] [버그]**.
 - **→ 결정 (2026-12-02, 소은 "이렇게 해서 push"): 업그레이드 반영.** Gradle 8.14.3 / AGP 8.11.1 / Kotlin 2.2.20 커밋 (`gradle-wrapper.properties`, `settings.gradle` 두 파일만, `gradle.properties` 변경 없음). Java 21로 `./gradlew assembleDebug` 다시 통과 확인.
   - **김소영에게 알릴 것**: Android 빌드 설정이 바뀌었다. 처음 빌드 때 Gradle 8.14.3을 새로 내려받는다.
   - Gradle 8.14는 **Java 25에서 못 돈다.** `flutter build apk`가 Android Studio 내장 Java 25를 쓰면 실패하므로, 각 PC에서 `flutter config --jdk-dir=<Java 21 경로>`를 한 번 실행해야 한다 (전역 설정이라 Claude는 실행하지 않음). 이 PC의 Java 21: `C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot`.
+
+## 27. GitHub 최신 merge + Android 빌드 설정 정리 + 군대 시트 에러 수정 (2026-12-08)
+
+### 27-1. GitHub 최신(origin/main) merge
+
+- 원본 저장소 main의 최신 커밋 `ff83d1c`("버전 수정 후 안드로이드 스튜디오 작동까지 할 수 있음")를 feature 브랜치에 merge했다 (merge 커밋 `9ee1ee8`). 우리 커밋 `10be291`, `7d8c1dc`는 그대로 유지.
+- 충돌 4개 파일(`android/app/build.gradle`, `android/settings.gradle`, `macos/Flutter/GeneratedPluginRegistrant.swift`, `pubspec.lock`)은 소은 결정에 따라 **GitHub 쪽 버전**으로 해결.
+- 유지한 빌드 버전(GitHub 쪽에서 맞춘 것): compileSdk 36 / AGP 8.9.1 / Kotlin 2.2.20 / Gradle 8.11.1 / `gradle.properties` 설정 / `permission_handler: 11.3.1`.
+
+### 27-2. merge 후 우리 코드와 안 맞던 부분 수정 (커밋 `d75a69f`)
+
+GitHub 쪽 `build.gradle`이 Firebase 시절 설정이라 백엔드 전환 코드와 안 맞았다. 버전은 건드리지 않고 아래만 고쳤다.
+
+| 문제 | 수정 |
+|---|---|
+| 패키지 이름이 `com.example.haruchip` → Kotlin 파일(`com/haruchip/app/MainActivity.kt` 등)과 불일치, 실행 시 크래시 위험 | `namespace`·`applicationId`를 `com.haruchip.app`으로 (김소영 확인: app으로) |
+| Firebase 플러그인(`com.google.gms.google-services`) 적용, 그런데 `google-services.json` 없음·앱 코드에 Firebase import 없음 → 빌드 실패 | `android/app/build.gradle`에서 플러그인 한 줄 제거 (`settings.gradle`의 `apply false` 선언은 그대로) |
+| `AndroidManifest.xml`의 `${kakaoNativeAppKey}`, `${naverClientId}` 등을 채우는 코드가 빠짐 → 매니페스트 병합 실패 | `social.properties`/환경변수에서 읽는 `manifestPlaceholders` 복구 |
+| `pubspec.lock`이 Firebase 기준(dio·flutter_secure_storage 없음) | `flutter pub get`으로 다시 생성, `GeneratedPluginRegistrant.swift`도 갱신 |
+
+- 같은 커밋에 Flutter가 자동으로 바꾼 iOS 파일(UIScene 방식 전환: `AppDelegate.swift`, `Info.plist`, `project.pbxproj`, `Podfile.lock`, `Runner.xcscheme`, `swiftpm/Package.resolved`)도 포함. 실제 키 값은 없고 `$(NAVER_CLIENT_ID)` 같은 변수 참조만 있다.
+- 푸시: `ssoeun-y/Haruchip_soeun`의 `feature/haruchip-backend-auth-20261202`.
+
+### 27-3. "복무 정보 설정" 등 군대 바텀시트 에러 수정
+
+- 증상: `A TextEditingController was used after being disposed`.
+- 원인: `lib/features/military/widgets/military_category_view.dart`의 시트 함수들이 `await showModalBottomSheet(...)` 직후 컨트롤러를 dispose했다. 시트는 닫히는 애니메이션 동안 다시 그려지므로, 그때 이미 dispose된 컨트롤러를 쓰게 된다.
+- 같은 구조의 시트 3개를 모두 고쳤다. 시트 내용을 별도 `ConsumerStatefulWidget`으로 빼서 컨트롤러·FocusNode를 `initState()`에서 만들고, `dispose()`에서 FocusNode를 먼저 정리한 뒤 컨트롤러를 dispose한다.
+
+| 시트 | 새 위젯 | 추가한 `mounted` 확인 |
+|---|---|---|
+| 복무 정보 설정 (`showMilitaryProfileEditSheet`) — 닉네임·단축일수 | `_MilitaryProfileEditSheet` | 입대일·전역일 선택 후, 저장 버튼 |
+| 출타 일정 등록/수정 (`showMilitaryLeaveModal`) — 제목 | `_MilitaryLeaveSheet` | 시작일·종료일 선택 후, 등록 버튼 |
+| 곰신·군인 실시간 공유 (`showMilitaryGomshinShareModal`) — 초대 코드 | `_MilitaryGomshinShareSheet` | 서버 연결(`connectPartnerRoom`) 응답 후 |
+
+- 화면 모양·동작·함수 이름(호출하는 쪽)은 그대로. diff가 큰 건 시트 내용을 위젯 안으로 옮기면서 들여쓰기가 바뀌어서다.
+
+### 27-4. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| `flutter analyze lib/features/military` | 오류·경고 0 (기존 material.dart deprecated 안내만) |
+| `test/responsive/modal_sweep_test.dart` | 군대 시트 3개 문제 0건. 테스트 자체는 **기존** 공용 날짜 피커(`common_date_time_picker.dart:1024`) 넘침 3건(320/344/360+큰 글씨)으로 실패 — 이번 수정과 무관, 안 고침 |
+| Android 빌드 | **이 Mac(Flutter 3.50.1)에서 확인 불가.** Flutter 3.50.1은 Gradle 9.3.1 이상을 요구하고, 검사를 건너뛰어도 AGP 8.9.1과 API가 안 맞아 실패. 버전은 팀이 맞춘 대로 유지하기로 해서 손대지 않음 → 김소영 PC(에뮬레이터 실행 확인됨)와 같은 Flutter 버전에서 확인 필요 |
+| 실제 앱에서 시트 열고 닫기 | 미확인 |
+
+### 27-5. 커밋하지 않은 것 / 남은 일
+
+- **로그인 우회(테스트용, 로컬 전용·커밋 금지)**: `splash_screen.dart`, `app_permission_screen.dart`의 로그인 이동을 주석 처리(`TODO(임시 로그인 우회)`로 검색). `lib/main.dart`의 `SKIP_LOGIN`(디버그 + `--dart-define=SKIP_LOGIN=true`일 때만 통과)도 미커밋. 끝나면 되돌릴 것.
+- `.bak` 파일 3개, 루트 `.vscode/`, 빌드 때마다 바뀌는 `android/build/reports/problems/problems-report.html`은 미포함.
+- **⚠️ 원본 저장소 main에 비밀값이 커밋돼 있음**: `ff83d1c`에 `Haruchip-main/Haruchip-main/.env`(DB 비밀번호, JWT 시크릿, 구글/카카오 ID)와 `android/social.properties`가 들어 있다. 저장소가 공개라면 DB 비밀번호·JWT 시크릿 교체 필요 (CLAUDE.md §3 위반). 같은 커밋에 프로젝트 통째 중복 폴더(`Haruchip-main/Haruchip-main/Haruchip-main/`, 616개 파일)와 빌드 산출물도 있다 — 소은 결정으로 이번엔 그대로 둠.
+- 원본 저장소(kimsoyoung000/Haruchip)로 합치려면 PR이 필요하다.
