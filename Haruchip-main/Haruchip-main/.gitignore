@@ -53,3 +53,8 @@ env/prod.json
 functions/.env
 **/*serviceAccountKey.json
 **/*service-account*.json
+
+# (2026-12-09) 비밀 파일이 다른 위치로 커밋된 사고 방지 — 어느 폴더든 .env / dev.json 금지 (soyung.md §27)
+.env
+**/.env
+/dev.json
