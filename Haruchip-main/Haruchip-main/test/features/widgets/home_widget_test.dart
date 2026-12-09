@@ -61,7 +61,7 @@ void main() {
         {'t': '여행', 'd': '2027-01-01'},
         {'t': '졸업', 'd': '2027-02-14'},
       ]);
-      expect(homeWidgetLabel(s.main), 'D-day');
+      expect(homeWidgetLabel(s.main, now: now), 'D-day');
     });
 
     test('고른 일정을 대표로, 지워진 일정을 골라 뒀으면 자동으로 돌아감', () {

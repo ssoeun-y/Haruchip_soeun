@@ -163,4 +163,10 @@ String safeWidgetIconKey(String? raw) {
 }
 
 /// 미리보기·대체 표시용 라벨 (네이티브 위젯은 날짜로 직접 계산)
-String homeWidgetLabel(HomeWidgetEntry? e) => e == null ? '' : dDayLabel(e.date);
+/// [now] 를 주면 그 날짜 기준(테스트용), 없으면 오늘 기준.
+String homeWidgetLabel(HomeWidgetEntry? e, {DateTime? now}) {
+  if (e == null) return '';
+  if (now == null) return dDayLabel(e.date);
+  final diff = e.date.difference(DateTime(now.year, now.month, now.day)).inDays;
+  return diff == 0 ? 'D-day' : (diff > 0 ? 'D-$diff' : 'D+${diff.abs()}');
+}

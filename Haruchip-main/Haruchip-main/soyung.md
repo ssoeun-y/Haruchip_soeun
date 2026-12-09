@@ -1176,3 +1176,39 @@ GitHub 쪽 `build.gradle`이 Firebase 시절 설정이라 백엔드 전환 코�
 - `.bak` 파일 3개, 루트 `.vscode/`, 빌드 때마다 바뀌는 `android/build/reports/problems/problems-report.html`은 미포함.
 - **⚠️ 원본 저장소 main에 비밀값이 커밋돼 있음**: `ff83d1c`에 `Haruchip-main/Haruchip-main/.env`(DB 비밀번호, JWT 시크릿, 구글/카카오 ID)와 `android/social.properties`가 들어 있다. 저장소가 공개라면 DB 비밀번호·JWT 시크릿 교체 필요 (CLAUDE.md §3 위반). 같은 커밋에 프로젝트 통째 중복 폴더(`Haruchip-main/Haruchip-main/Haruchip-main/`, 616개 파일)와 빌드 산출물도 있다 — 소은 결정으로 이번엔 그대로 둠.
 - 원본 저장소(kimsoyoung000/Haruchip)로 합치려면 PR이 필요하다.
+
+## 28. main ↔ feature 합치기 + 노출된 비밀값 교체 (2026-12-09, Windows PC)
+
+### 28-1. 합치기
+
+- `main`(Windows PC 작업 §24~26: 항목별 API, 앱 전환, 위젯, 버그 3개, Gradle 업그레이드)과 `feature/haruchip-backend-auth-20261202`(Mac 작업 §27)가 서로를 포함하지 않고 갈라져 있었다 → `main`에 feature를 merge (`af6ecc5`).
+- 소은 결정: **충돌은 최신(feature, 12-08) 쪽으로** (`git merge -X theirs`). 양쪽이 모두 바꾼 파일은 4개: `android/settings.gradle`, `android/gradle/wrapper/gradle-wrapper.properties`, `pubspec.yaml`, `pubspec.lock`.
+  - Android 빌드 설정은 Mac/김소영 값으로: Gradle **8.11.1** / AGP **8.9.1** / Kotlin 2.2.20 (§26-4에서 올린 8.14.3 / 8.11.1은 되돌아감). `permission_handler: 11.3.1`.
+  - `pubspec.lock`이 Mac 쪽(위젯 패키지 없음)으로 들어와 `home_widget`이 빠졌다 → 그 항목만 다시 넣음 (`ddec8a0`).
+- 합치기 전 main은 태그 `backup/main-before-merge-feature-20261209`.
+- Windows 작업(위젯, 항목별 동기화, 외부 캘린더 "준비 중", 서버 API)은 모두 남아 있음을 확인.
+
+### 28-2. ⚠️ 비밀값 노출 대응 (§27-5에서 발견한 것)
+
+- `ff83d1c`의 `Haruchip-main/Haruchip-main/.env`는 **이 Windows PC의 백엔드 `.env`와 값이 같았다**(해시 비교, 값은 출력 안 함). `dev.json`(앱 루트), `android/social.properties`도 함께 커밋됨. **두 저장소(ssoeun-y/Haruchip_soeun, kimsoyoung000/Haruchip) 모두 공개.**
+- 조치 (`86b0d96`):
+  1. 세 파일 git 추적 해제 (로컬 파일 유지). `.gitignore`에 `.env`, `**/.env`, `/dev.json` 추가 → 어느 폴더에 둬도 다시 커밋 안 됨.
+  2. **이 PC의 DB 비밀번호·JWT 서명 키를 새 값으로 교체** (`ALTER USER` + 백엔드 `.env`). 새 비밀번호로 DB 접속 확인. 노출된 값은 이제 쓸모없음. 기존 로그인 토큰은 무효 → 다시 로그인.
+  3. 앱 폴더의 `.env` 복사본(옛 값)은 삭제.
+- 위험도: DB 계정은 이 PC 안에서만 접속 가능(`localhost`/`127.0.0.1`)이라 낮음. 카카오 앱 ID·네이티브 키, 구글 클라이언트 ID는 원래 앱에 들어가는 공개 식별자.
+- **남은 결정**: 비밀값이 **git 이력**(`ff83d1c`)에는 여전히 있다. 이력에서 지우려면 이력 재작성 + 강제 push가 필요하고, 원본 저장소(kimsoyoung000)는 김소영 계정으로 해야 한다. 값은 이미 교체해서 급하진 않음.
+- 카카오 **JavaScript 키**도 노출됨 — 웹에서 쓰려면 카카오 콘솔에 등록된 도메인에서만 동작하지만, 신경 쓰이면 콘솔에서 재발급.
+
+### 28-3. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| 백엔드 `./gradlew test` | 71 / 71 통과 |
+| `flutter analyze` | 오류 0 |
+| Flutter 전체 | **431 통과 / 44 실패** — 실패 44개 기준선과 이름까지 동일. 처음엔 45개였는데, 1개는 §26에서 내가 쓴 위젯 테스트가 "오늘 날짜"에 의존한 버그(일주일 지나 D-day → D+7)라 기준 날짜를 받도록 고침 |
+| Android 빌드 | 이 PC(Flutter 3.47.6)는 AGP 8.11.1 이상을 요구 → Mac/김소영 버전(8.9.1)으로는 **이 PC에서 빌드 불가**. Mac(3.50.1)도 불가(§27-4). 김소영 PC에서만 확인됨 → **팀 Flutter 버전 통일 필요** |
+
+### 28-4. 정리할 것
+
+- `soyung.md`가 두 개: 이 파일(앱 폴더, 최신)과 `Haruchip-main/soyung.md`(§26까지, 옛 위치). 이 파일에 이어 쓴다. 옛 파일 정리는 소은 확인 후.
+- 중복 폴더 `Haruchip-main/Haruchip-main/Haruchip-main/`(616개), `Haruchip-main/Haruchip-main/haruchip-backend/`(174개)는 §27-5 결정대로 그대로 둠.
