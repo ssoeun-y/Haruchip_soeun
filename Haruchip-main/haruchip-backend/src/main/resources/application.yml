@@ -67,3 +67,9 @@ haruchip:
   storage:
     dir: ${HARUCHIP_STORAGE_DIR:./uploads}
     public-base-url: ${HARUCHIP_PUBLIC_BASE_URL:}
+  # 보관 기간 지난 데이터 영구 삭제 (soyung.md §29). 영구 삭제라 기본 꺼짐 — 확인 후 HARUCHIP_RETENTION_ENABLED=true
+  retention:
+    enabled: ${HARUCHIP_RETENTION_ENABLED:false}
+    withdrawn-user-days: 15
+    login-history-days: 30
+    trash-days: 30

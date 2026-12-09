@@ -8,6 +8,7 @@ import com.haruchip.global.config.StorageProperties;
 import com.haruchip.global.error.BusinessException;
 import com.haruchip.global.error.ErrorCode;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -32,6 +33,7 @@ import java.util.regex.Pattern;
  *   <li>사용자별 하루 업로드 개수 / 총 용량 제한 (보안 리뷰 M-4)</li>
  * </ul>
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class FileStorageService {
@@ -97,6 +99,22 @@ public class FileStorageService {
         Path p = dir.resolve(fileName).normalize();
         if (!p.startsWith(dir) || !Files.isRegularFile(p)) throw new BusinessException(ErrorCode.FILE_NOT_FOUND);
         return p;
+    }
+
+    /**
+     * 보관 기간 삭제(탈퇴 15일 후)용 — 디스크 파일을 지운다. 이름 형식·경로 검증은 {@link #resolve}와 같고,
+     * 없거나 실패해도 예외를 던지지 않는다 (DB 삭제는 이미 끝났으므로).
+     */
+    public void deleteQuietly(String fileName) {
+        if (fileName == null || !NAME.matcher(fileName).matches()) return;
+        Path dir = root();
+        Path p = dir.resolve(fileName).normalize();
+        if (!p.startsWith(dir)) return;
+        try {
+            Files.deleteIfExists(p);
+        } catch (java.io.IOException e) {
+            log.warn("Retention: failed to delete file {}: {}", fileName, e.getMessage());
+        }
     }
 
     public String contentTypeOf(String fileName) {
