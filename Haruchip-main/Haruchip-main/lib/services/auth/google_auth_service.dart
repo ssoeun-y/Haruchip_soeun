@@ -45,6 +45,35 @@ class GoogleAuthService {
     }
   }
 
+  /// 구글 캘린더 일정 쓰기 권한 (일정 추가·수정·삭제만, 캘린더 목록·설정은 안 건드림).
+  static const calendarScopes = ['https://www.googleapis.com/auth/calendar.events'];
+
+  /// 구글 캘린더 API 용 access token (soyung.md §30).
+  /// - [interactive] false: 이미 허용했으면 화면 없이 토큰을 받는다. 허용한 적 없으면 null.
+  /// - [interactive] true: 권한 동의 화면을 띄운다 (설정의 "구글 캘린더 연결" 버튼에서만). 취소하면 [AuthCancelledException].
+  /// 토큰은 메모리에서만 쓰고 저장·로그하지 않는다. 만료 갱신은 구글 SDK가 한다.
+  Future<String?> calendarAccessToken({required bool interactive}) async {
+    if (kIsWeb) return null;
+    await _ensureInitialized();
+    final client = GoogleSignIn.instance.authorizationClient;
+    try {
+      final authz = interactive
+          ? await client.authorizeScopes(calendarScopes)
+          : await client.authorizationForScopes(calendarScopes);
+      return authz?.accessToken;
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) throw const AuthCancelledException();
+      rethrow;
+    }
+  }
+
+  /// 서버가 401 을 준 토큰을 SDK 캐시에서 지워, 다음 요청 때 새 토큰을 받게 한다.
+  Future<void> clearCalendarToken(String accessToken) async {
+    if (kIsWeb) return;
+    await _ensureInitialized();
+    await GoogleSignIn.instance.authorizationClient.clearAuthorizationToken(accessToken: accessToken);
+  }
+
   Future<void> signOut() async {
     if (kIsWeb) return;
     await _ensureInitialized();

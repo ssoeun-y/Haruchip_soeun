@@ -15,6 +15,7 @@ import '../../../design_system/typography.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../calendar/providers/calendar_display_settings_provider.dart';
 import '../../calendar/providers/schedule_room_provider.dart';
+import '../../calendar/services/external_calendar_connector.dart';
 import '../../calendar/widgets/calendar_display_settings_sheet.dart';
 import '../../categories/models/category.dart';
 import '../../categories/providers/category_provider.dart';
@@ -1334,17 +1335,14 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                             title: 'Google 캘린더 연동',
                             subtitle: '하루칩 일정을 구글 캘린더와 동기화합니다.',
                             value: isGoogleSync,
-                            onChanged: (_) => ref
-                                .read(calendarIntegrationProvider.notifier)
-                                .toggle('google'),
+                            // (§30) 실제 구글 권한 동의를 받았을 때만 켜진다
+                            onChanged: (_) => toggleExternalCalendar(context, ref, 'google'),
                           ),
                           _buildToggleRow(
                             title: '네이버 캘린더 연동',
-                            subtitle: '하루칩 일정을 네이버 캘린더와 동기화합니다.',
+                            subtitle: '하루칩 일정을 네이버 캘린더와 동기화합니다. (준비 중)',
                             value: isNaverSync,
-                            onChanged: (_) => ref
-                                .read(calendarIntegrationProvider.notifier)
-                                .toggle('naver'),
+                            onChanged: (_) => toggleExternalCalendar(context, ref, 'naver'),
                           ),
                         ],
                       ),

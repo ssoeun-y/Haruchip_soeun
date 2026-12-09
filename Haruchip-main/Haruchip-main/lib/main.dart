@@ -18,6 +18,8 @@ import 'services/api/haruchip_api.dart';
 import 'services/api/token_store.dart';
 import 'services/auth/auth_service.dart';
 import 'services/auth/kakao_auth_service.dart';
+import 'services/calendar/external_calendar_push_service.dart';
+import 'services/calendar/google_calendar_client.dart';
 import 'services/storage/item_sync_remote.dart';
 import 'services/storage/local_store.dart';
 import 'services/storage/user_data_remote.dart';
@@ -68,6 +70,14 @@ void main() async {
 
   final api = HaruchipApi(tokens: SecureTokenStore());
   AuthService.instance.configure(api);
+  // 구글 캘린더 실제 전송 (soyung.md §30) — Android·iOS 에서만. 구글 이벤트 ID 매핑은 이 기기에만 저장.
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    ExternalCalendarPushService.instance.configureGoogle(
+      auth: const SdkGoogleCalendarAuth(),
+      api: GoogleCalendarApi(),
+      eventIds: GoogleEventIdStore(SharedPrefsLocalStore(prefs)),
+    );
+  }
   try {
     await KakaoAuthService.instance.init();
   } catch (_) {

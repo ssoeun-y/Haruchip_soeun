@@ -29,8 +29,10 @@ class _BlockedHttpClient implements HttpClient {
     throw const SocketException('테스트: 외부 전송 차단');
   }
 
+  // Dio 가 요청 전에 거는 설정(타임아웃·프록시 등)은 받아 넘긴다 — 실패시키면 요청을 열기도 전에 끝나 검증이 안 된다
   @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  dynamic noSuchMethod(Invocation invocation) =>
+      (invocation.isSetter || invocation.isGetter) ? null : super.noSuchMethod(invocation);
 }
 
 /// (2026-12-02 §26) 가짜 성공을 없앴으므로 skip 해제 — 이제 "요청 없이 성공" 회귀를 막는 테스트.

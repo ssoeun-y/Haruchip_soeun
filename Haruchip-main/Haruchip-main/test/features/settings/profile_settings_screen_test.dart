@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:haruchip/features/calendar/services/external_calendar_connector.dart';
 import 'package:haruchip/core/icons/haruchip_icon_viewer.dart';
 import 'package:haruchip/features/home/screens/main_shell_screen.dart';
 import 'package:haruchip/features/home/screens/trash_bin_screen.dart';
@@ -10,6 +11,8 @@ import 'package:haruchip/features/settings/screens/profile_settings_screen.dart'
 import 'package:haruchip/features/trash/models/trash_item.dart';
 import 'package:haruchip/features/trash/providers/trash_provider.dart';
 import 'package:haruchip/main.dart';
+
+import '../../support/fake_calendar_connector.dart';
 
 void main() {
   Widget buildTestApp({Widget? child}) {
@@ -128,7 +131,10 @@ void main() {
     });
 
     testWidgets('toggles calendar integration and view mode providers', (tester) async {
-      final container = ProviderContainer();
+      final container = ProviderContainer(overrides: [
+        // (2026-12-09 §30) 구글 연결은 실제 권한 동의 성공 시에만 켜진다 — 동의 성공을 가짜로 정한다
+        externalCalendarConnectorProvider.overrideWithValue(FakeCalendarConnector()),
+      ]);
       addTearDown(container.dispose);
 
       await tester.pumpWidget(

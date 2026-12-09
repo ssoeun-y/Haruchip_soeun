@@ -1250,3 +1250,50 @@ GitHub 쪽 `build.gradle`이 Firebase 시절 설정이라 백엔드 전환 코�
 - **운영에서 켜는 결정** (`HARUCHIP_RETENTION_ENABLED=true`). 켜기 전 운영 DB 백업 권장 (`deploy/backup.sh`).
 - 커플·군대 공유방 중 탈퇴자가 owner가 아닌 방은 탈퇴 시점의 `leave` 처리에 의존(파트너방은 탈퇴 때 처리됨).
 - 앱 휴지통 화면의 30일 카운트다운은 기존대로 앱이 계산. 서버 삭제 후 다음 로그인 때 목록에서도 사라진다.
+
+## 30. 구글 캘린더 실제 연동 (2026-12-09)
+
+### 30-1. 발견한 가짜 동작 (모두 교체)
+
+| 위치 | 예전 동작 |
+|---|---|
+| 캘린더 연동 화면 `_handleCloudOAuthToggle` | 임시 클라이언트 ID(`haruchip-google-calendar-oauth-client`)로 브라우저를 열고, **열리기만 하면** "연동됨" |
+| 프로필 설정 구글/네이버 토글 | 누르기만 하면 "연동됨" (권한 요청 없음) |
+| `ExternalCalendarPushService` | §26에서 "준비 중"으로 바꿔 둠 (실제 전송 없음) |
+| 화면의 구글 캘린더 목록 "개인 일정/업무" | 실제 구글 캘린더 ID가 아닌 지어낸 값 |
+| 종일 일정 변환 | end.date 를 시작일과 같게 → 구글 규칙(종료일 미포함)상 **400 거절** |
+
+### 30-2. 무엇을
+
+- **연결**: 기존 구글 로그인 패키지(google_sign_in 7.2)의 권한 요청으로 `calendar.events` 범위(일정 추가·수정·삭제만)를 받는다. **토큰을 실제로 받았을 때만** 연결됨으로 표시. 취소·실패면 꺼진 채 안내 (`GoogleAuthService.calendarAccessToken`, `ExternalCalendarPushService.connectGoogle`).
+- 두 화면(캘린더 연동, 프로필 설정)이 같은 `toggleExternalCalendar`(`lib/features/calendar/services/external_calendar_connector.dart`)를 쓴다. **네이버는 "준비 중"** 안내 (가짜 브라우저 안 엶).
+- **전송**: 일정 저장 시(`pushPlanItem`, 일정 등록 화면에서 이미 호출 중) 권한 화면 없이 토큰을 받아 `POST https://www.googleapis.com/calendar/v3/calendars/primary/events` (`GoogleCalendarApi`).
+  - 같은 일정을 다시 저장하면 **새로 만들지 않고 PATCH** — 하루칩 일정 ID ↔ 구글 이벤트 ID를 이 기기에 저장(`GoogleEventIdStore`, `haruchip.device.googleEventIds.v1`, 계정 동기화 안 함).
+  - 구글에서 사용자가 지운 일정(404/410)이면 새로 만든다. 401이면 토큰을 버리고 "다시 연결" 안내.
+  - 허용한 적 없으면 보내지 않고 "설정에서 구글 캘린더 연결" 안내. 성공이라고 하지 않는다.
+- **대상 캘린더는 기본 캘린더(primary) 고정** — 다른 캘린더를 고르려면 캘린더 목록 권한(추가 범위)이 필요해 이번엔 안 함. 화면의 "개인/업무"를 골라도 기본 캘린더로 간다.
+- **변환 수정**: 종일 일정 end.date = 마지막 날 **다음 날**, 시간 일정 종료 없으면 +1시간. KST(+09:00), 반복 RRULE, 알림 overrides 는 기존 그대로.
+- **보안 (§9)**: 요청은 `www.googleapis.com` 고정·리다이렉트 안 따라감, 토큰은 메모리에서만(저장·로그 안 함), 실패 로그에 일정 제목 등 원문 대신 오류 종류만.
+- main.dart 에서 Android·iOS 일 때만 실제 클라이언트 연결 (웹·데스크톱·테스트는 "준비 중").
+
+### 30-3. 소은이 할 일 (구글 콘솔 — 앱 ID가 쓰는 프로젝트 `932846129523`, haruchip-6a5aa)
+
+1. **API 및 서비스 → 라이브러리 → Google Calendar API → 사용**
+2. **OAuth 동의 화면 → 범위 추가**: `.../auth/calendar.events` (민감 범위). 앱이 "테스트" 상태면 **테스트 사용자**에 실제로 써 볼 구글 계정 추가.
+3. 출시 전: 민감 범위라 구글 앱 검증 신청 필요 (개인정보처리방침 URL 등).
+
+### 30-4. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| 새 테스트 `google_calendar_sync_test.dart` (8개) | 통과 — 첫 전송은 기본 캘린더에 추가 + ID 기억, 재전송은 수정(중복 없음), 구글에서 지운 일정은 새로 생성, 권한 없음/401 시 안 보내고 재연결 안내, 오류 메시지에 제목 없음, 종일 end=다음 날·시간 +1h·KST, 연결 버튼 성공/취소, **실제 클라이언트가 `POST www.googleapis.com/calendar/v3/calendars/primary/events` 요청을 실제로 만든다**(테스트에서 전송 차단) |
+| 화면 테스트 | 가짜 연결을 기대하던 3개를 "권한 동의 성공 시에만 켜짐"으로 바로잡고(지우거나 skip 안 함), "동의 실패 시 꺼진 채" 테스트 1개 추가 |
+| Flutter 전체 | **441 통과 / 43 실패** — 새 실패 0, 기존 실패 1개("카드를 탭하면 선택 상태로 바뀐다")가 통과로 바뀜 |
+| `flutter analyze` | 오류 0 |
+| 실제 구글 계정으로 전송 | **미확인** — 기기·에뮬레이터 없음 + 위 콘솔 설정 필요 |
+
+### 30-5. 남은 것
+
+- 하루칩에서 일정을 **삭제**할 때 구글 일정도 지우기 (`GoogleCalendarApi.deleteEvent`는 준비됨, 일정 삭제 경로에 연결 필요).
+- 일정 등록 화면이 전송 결과를 보여주지 않음(기존부터 결과 무시) — 실패 안내 스낵바 필요.
+- 구글 캘린더 선택(기본 외), 네이버 캘린더 실제 연동.

@@ -6,6 +6,7 @@ import '../../../design_system/colors.dart';
 import '../../../design_system/layout_tokens.dart';
 import '../../../design_system/typography.dart';
 import '../../calendar/services/calendar_oauth_sync_service.dart';
+import '../../calendar/services/external_calendar_connector.dart';
 import '../data/calendar_integration_options.dart';
 import '../providers/app_permissions_provider.dart';
 import '../providers/calendar_integration_provider.dart';
@@ -67,39 +68,14 @@ class CalendarIntegrationScreen extends ConsumerWidget {
     }
   }
 
+  /// (2026-12-09 §30) 예전엔 임시 클라이언트 ID로 브라우저를 열고 "열리기만 하면" 연동됨으로 표시했다.
+  /// 이제 구글은 실제 권한 동의를 받았을 때만 켜고, 네이버는 "준비 중"으로 안내한다.
   Future<void> _handleCloudOAuthToggle(
     BuildContext context,
     WidgetRef ref,
     String providerKey,
-  ) async {
-    final calNotifier = ref.read(calendarIntegrationProvider.notifier);
-    final selected = ref.read(calendarIntegrationProvider);
-
-    // 이미 연동된 상태에서 OFF 전환 시 즉시 해제
-    if (selected.contains(providerKey)) {
-      calNotifier.toggle(providerKey);
-      return;
-    }
-
-    // ON 전환 시 OAuth 2.0 로그인 브라우저 실행 (Access Token 획득 플로우)
-    final syncService = ref.read(calendarOAuthSyncServiceProvider);
-    final result = await syncService.startCloudOAuthFlow(providerKey);
-    if (!context.mounted) return;
-
-    if (result.launched) {
-      calNotifier.toggle(providerKey);
-    }
-    if (result.message != null) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(result.message!),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-    }
-  }
+  ) =>
+      toggleExternalCalendar(context, ref, providerKey);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

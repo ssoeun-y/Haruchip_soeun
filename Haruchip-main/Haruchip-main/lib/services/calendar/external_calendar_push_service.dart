@@ -1,4 +1,9 @@
+import 'dart:convert';
 import 'dart:developer' as developer;
+
+import '../auth/social_auth_errors.dart';
+import '../storage/local_store.dart';
+import 'google_calendar_client.dart';
 import '../../features/categories/logic/repeat_rule.dart';
 import '../../features/plan/models/plan_item.dart';
 
@@ -63,13 +68,47 @@ class ExternalCalendarPushService {
   static final ExternalCalendarPushService instance =
       ExternalCalendarPushService._();
 
-  /// 실제 OAuth 연결 상태. 캘린더 권한 로그인·토큰 저장이 아직 없으므로 기본은 "연결 안 됨" (soyung.md §26).
-  /// (예전엔 기본 true 라 OAuth 없이도 항상 연결된 것처럼 동작했다)
+  /// 화면 표시용 연결 상태. 구글은 [connectGoogle] 로 실제 권한을 받았을 때만 true (soyung.md §30).
+  /// (예전엔 기본 true 라 OAuth 없이도 항상 연결된 것처럼 동작했다 — §26)
   bool isGoogleConnected = false;
   bool isNaverConnected = false;
 
-  /// 구글 Calendar v3 / 네이버 캘린더 API 실제 호출이 구현됐는지. 구현 전에는 절대 "성공"을 반환하지 않는다.
+  /// 네이버 캘린더 API 실제 호출이 구현됐는지. 구현 전에는 절대 "성공"을 반환하지 않는다.
+  /// (구글은 [configureGoogle] 로 실제 클라이언트가 연결돼 있을 때만 전송)
   static const bool realApiImplemented = false;
+
+  GoogleCalendarAuth? _googleAuth;
+  GoogleCalendarApi? _googleApi;
+  GoogleEventIdStore? _googleEventIds;
+
+  /// main.dart 에서 실제 구글 클라이언트를 연결한다. 연결 전(테스트·데스크톱)에는 "준비 중"을 반환.
+  void configureGoogle({required GoogleCalendarAuth auth, required GoogleCalendarApi api, required GoogleEventIdStore eventIds}) {
+    _googleAuth = auth;
+    _googleApi = api;
+    _googleEventIds = eventIds;
+  }
+
+  /// 설정의 "구글 캘린더 연결" — 권한 동의 화면을 띄워 실제 토큰을 받았을 때만 연결로 표시.
+  Future<CalendarPushResult> connectGoogle() async {
+    final auth = _googleAuth;
+    if (auth == null || _googleApi == null) return _googleNotReady;
+    try {
+      final token = await auth.accessToken(interactive: true);
+      isGoogleConnected = token != null;
+      return CalendarPushResult(
+        isSuccess: isGoogleConnected,
+        targetService: 'google',
+        message: isGoogleConnected ? '구글 캘린더가 연결됐어요. 앞으로 등록하는 일정이 기본 캘린더에 추가돼요.' : '구글 캘린더 권한을 받지 못했어요.',
+      );
+    } on AuthCancelledException {
+      return const CalendarPushResult(isSuccess: false, targetService: 'google', message: '구글 캘린더 연결을 취소했어요.');
+    } catch (_) {
+      return const CalendarPushResult(isSuccess: false, targetService: 'google', message: '구글 캘린더에 연결하지 못했어요. 잠시 후 다시 시도해주세요.');
+    }
+  }
+
+  /// 하루칩에서 연결 표시만 끈다 (구글 계정의 권한 회수는 구글 계정 설정에서)
+  void disconnectGoogle() => isGoogleConnected = false;
 
   static const _googleNotReady =
       CalendarPushResult(isSuccess: false, targetService: 'google', message: '구글 캘린더 연동은 아직 준비 중이에요. 일정은 하루칩에 저장됐어요.');
@@ -238,24 +277,101 @@ class ExternalCalendarPushService {
     String? description,
     EventReminder reminder = EventReminder.none,
     RepeatConfig? repeatConfig,
+    /// 하루칩 일정 ID — 주면 같은 일정을 다시 보낼 때 구글에서 새로 만들지 않고 수정한다
+    String? planId,
   }) async {
+    final auth = _googleAuth;
+    final api = _googleApi;
+    if (auth == null || api == null) return _googleNotReady;
     try {
-      if (!realApiImplemented) return _googleNotReady;
-      if (!isGoogleConnected) {
+      final payload = buildGooglePayload(
+        title: title,
+        startDate: startDate,
+        endDate: endDate,
+        isAllDay: isAllDay,
+        categoryKey: categoryKey,
+        colorHex: colorHex,
+        description: description,
+        reminder: reminder,
+        repeatConfig: repeatConfig,
+      );
+
+      final token = await auth.accessToken(interactive: false);
+      if (token == null) {
+        isGoogleConnected = false;
         return const CalendarPushResult(
           isSuccess: false,
           targetService: 'google',
           requiresReauth: true,
-          message: '구글 캘린더가 연결되어 있지 않아요. 일정은 하루칩에 저장됐어요.',
+          message: '구글 캘린더가 연결되어 있지 않아요. 설정에서 "구글 캘린더 연결"을 눌러주세요. 일정은 하루칩에 저장됐어요.',
         );
       }
 
-      final colorId = mapCategoryToGoogleColorId(categoryKey ?? 'plan', colorHex: colorHex);
-      final formattedStart = formatKstDate(startDate, isAllDay: isAllDay);
-      final formattedEnd = formatKstDate(endDate ?? startDate, isAllDay: isAllDay);
-      final rrule = repeatConfig != null ? buildRRule(repeatConfig) : null;
+      // 화면의 "개인/업무" 목록은 실제 구글 캘린더 ID가 아니다 → 실제 전송은 기본 캘린더로 (§30)
+      const target = 'primary';
+      final previous = planId == null ? null : await _googleEventIds?.read(planId);
+      String eventId;
+      try {
+        if (previous != null) {
+          await api.patchEvent(token, target, previous, payload);
+          eventId = previous;
+        } else {
+          eventId = await api.insertEvent(token, target, payload);
+        }
+      } on GoogleCalendarEventGone {
+        // 구글에서 사용자가 지운 일정을 수정하려 함 → 새로 만든다
+        eventId = await api.insertEvent(token, target, payload);
+      } on GoogleCalendarAuthExpired {
+        await auth.invalidate(token);
+        isGoogleConnected = false;
+        return const CalendarPushResult(
+          isSuccess: false,
+          targetService: 'google',
+          requiresReauth: true,
+          message: '구글 캘린더 연결이 만료됐어요. 설정에서 다시 연결해주세요. 일정은 하루칩에 저장됐어요.',
+        );
+      }
+      if (planId != null) await _googleEventIds?.write(planId, eventId);
+      isGoogleConnected = true;
+      return CalendarPushResult(
+        isSuccess: true,
+        targetService: 'google',
+        pushedEventId: eventId,
+        message: previous != null ? '구글 캘린더 일정을 수정했어요.' : '구글 캘린더에 일정을 추가했어요.',
+      );
+    } catch (e) {
+      // 일정 제목 등 개인정보가 섞일 수 있어 원문 대신 종류만 로그 (§9-9)
+      developer.log('google calendar push failed: ${e.runtimeType}', name: 'Haruchip.CalendarSync');
+      return const CalendarPushResult(
+        isSuccess: false,
+        targetService: 'google',
+        message: '구글 캘린더로 보내지 못했어요. 일정은 하루칩에 저장됐어요.',
+      );
+    }
+  }
 
-      // Google Calendar v3 API Payload Mapping
+  /// 구글 Calendar v3 events 형식으로 변환 (KST, 종일/시간, 반복 RRULE, 알림 overrides).
+  /// 종일 일정의 end.date 는 구글 규칙상 **다음 날(포함 안 함)** 이어야 한다 — 같은 날이면 400.
+  Map<String, dynamic> buildGooglePayload({
+    required String title,
+    required DateTime startDate,
+    DateTime? endDate,
+    bool isAllDay = true,
+    String? categoryKey,
+    String? colorHex,
+    String? description,
+    EventReminder reminder = EventReminder.none,
+    RepeatConfig? repeatConfig,
+  }) {
+    final colorId = mapCategoryToGoogleColorId(categoryKey ?? 'plan', colorHex: colorHex);
+    final last = endDate == null || endDate.isBefore(startDate) ? startDate : endDate;
+    final formattedStart = formatKstDate(startDate, isAllDay: isAllDay);
+    final formattedEnd = isAllDay
+        ? formatKstDate(DateTime(last.year, last.month, last.day + 1), isAllDay: true)
+        : formatKstDate(endDate == null || !endDate.isAfter(startDate) ? startDate.add(const Duration(hours: 1)) : endDate,
+            isAllDay: false);
+    final rrule = repeatConfig != null ? buildRRule(repeatConfig) : null;
+    {
       final payload = {
         'summary': title,
         'description': description ?? '하루칩 D-Day 앱에서 자동 동기화된 일정',
@@ -272,19 +388,7 @@ class ExternalCalendarPushService {
           },
       };
 
-      developer.log(
-        '[Google Calendar Push] Target: $calendarId, Payload: $payload',
-        name: 'Haruchip.CalendarSync',
-      );
-
-      // TODO(§26): Google Calendar v3 events.insert 실제 호출 (payload 변환까지만 구현됨). 호출 성공 시에만 isSuccess: true.
-      return _googleNotReady;
-    } catch (e) {
-      return CalendarPushResult(
-        isSuccess: false,
-        targetService: 'google',
-        message: '구글 캘린더 전송 중 오류 발생: $e',
-      );
+      return payload;
     }
   }
 
@@ -352,6 +456,7 @@ class ExternalCalendarPushService {
 
     if (item.calendarSync.google) {
       final gResult = await pushToGoogleCalendar(
+        planId: item.id,
         calendarId: googleCalendarId ?? selectedGoogleCalendarId,
         title: item.title,
         startDate: item.date,
@@ -379,5 +484,36 @@ class ExternalCalendarPushService {
     }
 
     return results;
+  }
+}
+
+/// 하루칩 일정 ID → 구글 이벤트 ID (같은 일정을 고치면 구글에서도 수정되게).
+/// 이 기기에만 저장 — 구글 권한은 기기마다 따로 받으므로 계정 동기화하지 않는다.
+class GoogleEventIdStore {
+  GoogleEventIdStore(this._store);
+
+  static const key = 'haruchip.device.googleEventIds.v1';
+  final LocalStore _store;
+
+  Map<String, String> _all() {
+    final raw = _store.readString(key);
+    if (raw == null) return {};
+    try {
+      final m = jsonDecode(raw);
+      if (m is Map) return {for (final e in m.entries) if (e.value is String) '${e.key}': e.value as String};
+    } catch (_) {}
+    return {};
+  }
+
+  Future<String?> read(String planId) async => _all()[planId];
+
+  Future<void> write(String planId, String eventId) async {
+    final all = _all()..[planId] = eventId;
+    await _store.writeString(key, jsonEncode(all));
+  }
+
+  Future<void> remove(String planId) async {
+    final all = _all();
+    if (all.remove(planId) != null) await _store.writeString(key, jsonEncode(all));
   }
 }

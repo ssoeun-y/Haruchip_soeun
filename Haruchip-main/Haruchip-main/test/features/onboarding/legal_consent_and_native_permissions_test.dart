@@ -9,6 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:haruchip/core/permissions/native_permission_service.dart';
 import 'package:haruchip/features/calendar/services/calendar_oauth_sync_service.dart';
+import 'package:haruchip/features/calendar/services/external_calendar_connector.dart';
+import 'package:haruchip/features/onboarding/providers/calendar_integration_provider.dart';
+import 'package:haruchip/services/calendar/external_calendar_push_service.dart';
 import 'package:haruchip/features/onboarding/models/app_permissions.dart';
 import 'package:haruchip/features/onboarding/models/legal_consent.dart';
 import 'package:haruchip/features/onboarding/providers/legal_consent_provider.dart';
@@ -205,10 +208,12 @@ void main() {
           'calendar': NativePermissionOutcome.granted,
         });
         final launchedUris = <Uri>[];
+        final connector = _GoogleOkNaverRealConnector();
 
         final container = ProviderContainer(
           overrides: [
             nativePermissionAdapterProvider.overrideWithValue(fakeAdapter),
+            externalCalendarConnectorProvider.overrideWithValue(connector),
             calendarOAuthSyncServiceProvider.overrideWithValue(
               CalendarOAuthSyncService(
                 permissionAdapter: fakeAdapter,
@@ -235,27 +240,27 @@ void main() {
         await tester.pumpAndSettle();
         expect(fakeAdapter.requestedKeys, contains('calendar'));
 
-        // 2) 구글 캘린더 카드 탭 -> Google OAuth 2.0 URL 브라우저 실행
+        // (2026-12-09 §30) 예전엔 임시 클라이언트 ID로 브라우저를 열고 "열리기만 하면" 연동됨으로 표시했다.
+        // 이제 구글은 구글 SDK 권한 동의(커넥터)를 거쳐 성공해야 켜지고, 네이버는 "준비 중" — 가짜 브라우저를 열지 않는다.
+
+        // 2) 구글 캘린더 카드 탭 -> 실제 권한 동의 요청 → 성공 시에만 연결
         await tester.ensureVisible(
           find.byKey(const Key('calendar_oauth_card_google')),
         );
         await tester.tap(find.byKey(const Key('calendar_oauth_card_google')));
         await tester.pumpAndSettle();
-        expect(
-          launchedUris.any((u) => u.host == 'accounts.google.com'),
-          isTrue,
-        );
+        expect(connector.connected, contains('google'));
+        expect(container.read(calendarIntegrationProvider).contains('google'), isTrue);
 
-        // 3) 네이버 캘린더 카드 탭 -> Naver OAuth 2.0 URL 브라우저 실행
+        // 3) 네이버 캘린더 카드 탭 -> "준비 중" 안내, 연결로 표시하지 않음
         await tester.ensureVisible(
           find.byKey(const Key('calendar_oauth_card_naver')),
         );
         await tester.tap(find.byKey(const Key('calendar_oauth_card_naver')));
         await tester.pumpAndSettle();
-        expect(
-          launchedUris.any((u) => u.host == 'nid.naver.com'),
-          isTrue,
-        );
+        expect(container.read(calendarIntegrationProvider).contains('naver'), isFalse);
+        expect(find.textContaining('네이버 캘린더 연동은 아직 준비 중'), findsOneWidget);
+        expect(launchedUris, isEmpty, reason: '임시 클라이언트 ID로 브라우저를 여는 가짜 흐름은 없어졌다');
       },
     );
 
@@ -277,4 +282,21 @@ void main() {
       },
     );
   });
+}
+
+/// 구글은 권한 동의 성공으로 가정, 네이버는 실제 앱 동작("준비 중") 그대로 (§30)
+class _GoogleOkNaverRealConnector implements ExternalCalendarConnector {
+  final List<String> connected = [];
+
+  @override
+  Future<CalendarPushResult> connect(String providerKey) async {
+    connected.add(providerKey);
+    if (providerKey == 'google') {
+      return const CalendarPushResult(isSuccess: true, targetService: 'google', message: '구글 캘린더가 연결됐어요.');
+    }
+    return const ServiceExternalCalendarConnector().connect(providerKey);
+  }
+
+  @override
+  void disconnect(String providerKey) {}
 }
