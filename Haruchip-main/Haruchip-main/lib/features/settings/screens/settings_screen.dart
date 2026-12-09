@@ -132,9 +132,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
         content: const Text(
           '정말로 하루칩을 탈퇴하시겠습니까?\n\n'
-          // (2026-12-02 §26) 정책: 탈퇴 15일 후 영구 파기 (soyung.md §22). 예전 문구 "즉시 영구 삭제"는 실제 동작과 달랐다.
-          '계정이 즉시 비활성화되고 모든 기기에서 로그아웃되며, 이 계정으로 다시 로그인할 수 없습니다.\n'
-          '등록된 모든 D-Day, 카테고리, 메모 및 사진 데이터는 15일 후 영구 삭제되며 복구할 수 없습니다.',
+          '계정과 개인 데이터가 즉시 영구 삭제되고 모든 기기에서 로그아웃됩니다.\n'
+          '등록된 D-Day, 카테고리, 메모 및 사진은 복구할 수 없습니다.',
           style: TextStyle(fontSize: 13.5, height: 1.45),
         ),
         actions: [
@@ -587,7 +586,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ],
                   ),
                   const Divider(height: 24, color: Color(0xFFF3F4F6)),
-                  // 실제 로그인한 방식만 '연동됨' — 하루칩 로그인은 카카오·네이버·구글 3종 (애플 제거)
+                  // 실제 로그인한 방식만 '연동됨'
                   Builder(
                     builder: (context) {
                       final linked = ref.watch(currentUserProvider)?.provider;
@@ -601,6 +600,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           chip('kakao', '카카오', AppColors.kakaoContainer, AppColors.kakaoLabel),
                           chip('naver', '네이버', AppColors.naverGreen, AppColors.naverLabel),
                           chip('google', '구글', AppColors.googleBorder, AppColors.googleLabel),
+                          if (linked == 'apple') chip('apple', 'Apple', Colors.black, Colors.white),
                         ],
                       );
                     },

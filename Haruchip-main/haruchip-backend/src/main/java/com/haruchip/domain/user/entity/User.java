@@ -71,6 +71,15 @@ public class User extends BaseTimeEntity {
     @Column(name = "provider_id", nullable = false, length = 255)
     private String providerId;
 
+    /** Apple 토큰 폐기를 위한 서버 전용 암호문. API 응답에는 포함하지 않는다. */
+    @Column(name = "apple_refresh_ciphertext", length = 8192)
+    private String appleRefreshCiphertext;
+
+    public void storeAppleRefreshCiphertext(String ciphertext) {
+        if (provider != AuthProvider.APPLE) throw new IllegalStateException("Not an Apple account");
+        appleRefreshCiphertext = ciphertext;
+    }
+
     @Column(nullable = false, length = 20)
     private String nickname;
 
@@ -170,9 +179,8 @@ public class User extends BaseTimeEntity {
     }
 
     /**
-     * 회원 탈퇴(Soft Delete).
-     * 같은 소셜 계정/이메일로 다시 가입할 수 있도록 providerId 를 탈퇴 표식으로 바꿔
-     * 유니크 제약에서 풀어준다. 실제 행 영구삭제(30일 후 파기 등)는 정책 확정 후 배치로 처리한다.
+     * 탈퇴 처리 중간 상태. 신규 탈퇴는 동일 트랜잭션에서 영구 삭제된다.
+     * 기존 정책으로 이미 탈퇴한 계정도 배치 파기할 수 있도록 상태 필드를 유지한다.
      */
     public void withdraw(LocalDateTime now) {
         this.deleted = true;

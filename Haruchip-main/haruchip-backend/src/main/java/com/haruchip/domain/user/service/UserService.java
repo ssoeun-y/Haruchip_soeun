@@ -1,8 +1,6 @@
 package com.haruchip.domain.user.service;
 
-import com.haruchip.domain.auth.entity.LoginEventType;
 import com.haruchip.domain.auth.service.LoginHistoryService;
-import com.haruchip.domain.auth.service.RefreshTokenService;
 import com.haruchip.domain.file.service.FileUrlResolver;
 import com.haruchip.domain.user.dto.AppUserResponse;
 import com.haruchip.domain.user.dto.ConsentRequest;
@@ -29,11 +27,8 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final NicknamePolicy nicknamePolicy;
-    private final RefreshTokenService refreshTokenService;
     private final LoginHistoryService loginHistory;
     private final FileUrlResolver fileUrlResolver;
-    private final AccountCleanupService accountCleanup;
-    private final com.haruchip.global.security.ActiveUserChecker activeUserChecker;
     private final Clock clock;
     private final com.haruchip.domain.friend.repository.FriendRelationshipRepository friends;
 
@@ -91,17 +86,6 @@ public class UserService {
         User user = getActiveUser(userId);
         user.agreeTerms(true, true, req.marketingAgreed(), now());
         return AppUserResponse.from(user);
-    }
-
-    /** 회원 탈퇴 — 계정 Soft Delete + 모든 기기의 Refresh 토큰 폐기. */
-    @Transactional
-    public void withdraw(Long userId) {
-        User user = getActiveUser(userId);
-        accountCleanup.detachFromSharedSpaces(userId, now());
-        user.withdraw(now());
-        refreshTokenService.revokeAll(userId);
-        activeUserChecker.evict(userId);   // 남은 access 토큰도 즉시 거부되도록
-        loginHistory.success(userId, LoginEventType.WITHDRAW, user.getProvider(), false);
     }
 
     /** '닉네임#태그' 사용 가능 여부 (본인이 쓰는 핸들이면 사용 가능) */

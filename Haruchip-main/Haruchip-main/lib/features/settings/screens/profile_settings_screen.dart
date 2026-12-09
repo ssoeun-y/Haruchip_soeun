@@ -721,8 +721,8 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         ),
         content: const Text(
           '정말로 하루칩을 탈퇴하시겠습니까?\n\n'
-          '계정이 즉시 비활성화되고 모든 기기에서 로그아웃되며, 이 계정으로 다시 로그인할 수 없습니다.\n'
-          '등록된 모든 D-Day, 카테고리, 메모 및 사진 데이터는 15일 후 영구 삭제되며 복구할 수 없습니다.',
+          '계정과 개인 데이터가 즉시 영구 삭제되고 모든 기기에서 로그아웃됩니다.\n'
+          '등록된 D-Day, 카테고리, 메모 및 사진은 복구할 수 없습니다.',
           style: TextStyle(fontSize: 13.5, height: 1.45),
         ),
         actions: [
@@ -777,6 +777,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     if (providerId.contains('google')) return 'Google 연동됨';
     if (providerId.contains('kakao')) return '카카오 연동됨';
     if (providerId.contains('naver')) return '네이버 연동됨';
+    if (providerId.contains('apple')) return 'Apple 연동됨';
     return '소셜 계정 연동됨';
   }
 

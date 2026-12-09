@@ -7,6 +7,12 @@ Spring Boot 3.5 · Java 21 · Spring Data JPA (Hibernate 6) · MariaDB 10.11/11.
 
 ## 실행
 
+로컬 전용 키는 `config/application-secrets.properties.example`을
+`config/application-secrets.properties`로 복사해 입력한다. local 프로필이 자동으로
+읽으므로 `./gradlew bootRun`만 실행해도 된다. 기존 .env/환경변수 방식은 그대로 지원한다
+(환경변수가 우선). 실제 properties 파일과 Apple .p8 파일은 커밋 금지.
+신규 인증 설정 및 발급 목록은 [앱 인증 설정 안내](../Haruchip-main/AUTH_SETUP.md)를 참고.
+
 ```bash
 # 1) MariaDB에 DB 만들기 (docs/schema.sql 상단의 CREATE DATABASE 참고)
 # 2) 환경변수 설정 (.env.example 참고. 실제 값은 커밋 금지)

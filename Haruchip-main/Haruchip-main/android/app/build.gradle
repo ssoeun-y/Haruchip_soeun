@@ -43,7 +43,7 @@ android {
             kakaoNativeAppKey: social("KAKAO_NATIVE_APP_KEY"),
             naverClientId    : social("NAVER_CLIENT_ID"),
             naverClientSecret: social("NAVER_CLIENT_SECRET"),
-            naverClientName  : social("NAVER_CLIENT_NAME", "하루칩"),
+            naverClientName  : social("NAVER_CLIENT_NAME", "Haruchip"),
         ]
     }
 
@@ -58,4 +58,8 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
 }

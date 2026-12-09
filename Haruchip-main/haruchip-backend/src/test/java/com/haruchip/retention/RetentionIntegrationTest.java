@@ -3,6 +3,7 @@ package com.haruchip.retention;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.haruchip.domain.retention.RetentionService;
 import com.haruchip.domain.retention.WithdrawnUserPurger;
+import com.haruchip.domain.sharedroom.repository.SharedSyncRoomRepository;
 import com.haruchip.support.ApiTestSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ class RetentionIntegrationTest extends ApiTestSupport {
     @Autowired RetentionService retention;
     @Autowired WithdrawnUserPurger purger;
     @Autowired JdbcTemplate jdbc;
+    @Autowired SharedSyncRoomRepository sharedRooms;
 
     private long internalId(Account a) {
         return jdbc.queryForObject("select id from users where public_id = ?", Long.class, a.id());
@@ -60,8 +62,8 @@ class RetentionIntegrationTest extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("탈퇴 15일 후 계정과 모든 데이터를 완전 삭제 — 14일엔 그대로, 다른 사람 데이터·방은 보존")
-    void purgesWithdrawnUserAfter15Days() throws Exception {
+    @DisplayName("v1 탈퇴 즉시 계정과 모든 개인 데이터 완전 삭제, 다른 사람 데이터·방은 보존")
+    void purgesUserImmediately() throws Exception {
         Account a = signup("탈퇴자");
         Account b = signup("남는사람");
         long aId = internalId(a);
@@ -86,16 +88,7 @@ class RetentionIntegrationTest extends ApiTestSupport {
         mvc.perform(json(post("/api/rooms/" + sharedId + "/comments"), b, Map.of("id", "ret-cmt-b", "content", "남는 사람 댓글"))).andExpect(status().isOk());
         String soloId = createRoom(a, "혼자 방").get("id").asText();
 
-        mvc.perform(json(delete("/api/users/me"), a, null)).andExpect(status().isNoContent());
-        LocalDateTime withdrawnAt = jdbc.queryForObject("select deleted_at from users where id = ?", LocalDateTime.class, aId);
-
-        // 14일: 아직 보관
-        retention.run(withdrawnAt.plusDays(14));
-        assertThat(count("select count(*) from users where id = ?", aId)).isEqualTo(1);
-
-        // 16일: 완전 삭제
-        RetentionService.Report r = retention.run(withdrawnAt.plusDays(16));
-        assertThat(r.withdrawnUsersPurged()).isGreaterThanOrEqualTo(1);
+        mvc.perform(json(delete("/api/v1/users/me"), a, null)).andExpect(status().isNoContent());
         assertThat(count("select count(*) from users where id = ?", aId)).isZero();
         for (String table : new String[]{"categories", "schedule_items", "trash_items", "user_app_data", "refresh_tokens"}) {
             assertThat(count("select count(*) from " + table + " where user_id = ?", aId)).as(table).isZero();
@@ -112,6 +105,42 @@ class RetentionIntegrationTest extends ApiTestSupport {
         assertThat(jdbc.queryForObject("select host_id from group_rooms where id = ?", Long.class, sharedId))
                 .as("함께 쓰던 방은 남고 방장은 B").isEqualTo(bId);
         assertThat(count("select count(*) from room_comments where id = 'ret-cmt-b'")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("이전 정책으로 탈퇴 처리된 기존 계정은 15일 배치 파기 대상")
+    void legacyWithdrawnUsersStillPurged() throws Exception {
+        Account a = signup("이전탈퇴");
+        long id = internalId(a);
+        LocalDateTime withdrawn = LocalDateTime.now().minusDays(20);
+        jdbc.update("update users set is_deleted=true, deleted_at=? where id=?", withdrawn, id);
+        retention.run(withdrawn.plusDays(14));
+        assertThat(count("select count(*) from users where id = ?", id)).isEqualTo(1);
+        retention.run(withdrawn.plusDays(16));
+        assertThat(count("select count(*) from users where id = ?", id)).isZero();
+    }
+
+    @Test
+    @DisplayName("즉시 탈퇴: 내가 소유한 군대 공유방과 다른 사람이 소유한 방에서 탈퇴자 ID만 제거")
+    void detachesFromBothOwnedAndJoinedSharedRooms() throws Exception {
+        Account a = signup("공유탈퇴");
+        Account b = signup("공유유지");
+        long aId = internalId(a), bId = internalId(b);
+        String owned = "MIL-DA23-CD45";
+        String joined = "MIL-DB23-CD45";
+        for (String code : new String[]{owned, joined}) {
+            Account first = code.equals(owned) ? a : b;
+            Account second = code.equals(owned) ? b : a;
+            mvc.perform(json(post("/api/shared-rooms/" + code + "/join"), first, Map.of("type", "MILITARY"))).andExpect(status().isOk());
+            mvc.perform(json(post("/api/shared-rooms/" + code + "/join"), second, Map.of("type", "MILITARY"))).andExpect(status().isOk());
+        }
+        mvc.perform(json(delete("/api/v1/users/me"), a, null)).andExpect(status().isNoContent());
+        for (String code : new String[]{owned, joined}) {
+            var room = sharedRooms.findById(code).orElseThrow();
+            assertThat(room.getMemberUserIds()).containsExactly(bId);
+            assertThat(room.getOwnerId()).isEqualTo(bId);
+            assertThat(java.util.Objects.equals(room.getUpdatedBy(), aId)).isFalse();
+        }
     }
 
     @Test

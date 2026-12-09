@@ -43,20 +43,36 @@ class HaruchipApi {
             )) {
     this.dio.interceptors.add(InterceptorsWrapper(
           onRequest: (options, handler) async {
+            final epoch = options.extra.putIfAbsent('sessionEpoch', () => _sessionEpoch);
             if (options.extra['skipAuth'] != true) {
               final access = await tokens.readAccess();
+              if (epoch != _sessionEpoch) {
+                return handler.reject(DioException(requestOptions: options, type: DioExceptionType.cancel));
+              }
               if (access != null) options.headers['Authorization'] = 'Bearer $access';
             }
             handler.next(options);
           },
           onError: (error, handler) async {
             final res = error.response;
-            final isExpired = res?.statusCode == 401 && _codeOf(res?.data) == 'A004';
+            final request = error.requestOptions;
+            final code = _codeOf(res?.data);
+            if (request.extra['skipAuth'] == true || request.extra['sessionEpoch'] != _sessionEpoch) {
+              return handler.next(error);
+            }
+            if (request.headers['Authorization'] != null &&
+                ((res?.statusCode == 401 && code == 'A003') || (res?.statusCode == 403 && code == 'A009'))) {
+              final epoch = _sessionEpoch;
+              await clearSession();
+              if (_sessionEpoch == epoch + 1) onSessionExpired?.call();
+              return handler.next(error);
+            }
+            final isExpired = res?.statusCode == 401 && code == 'A004';
             if (!isExpired || error.requestOptions.extra['retried'] == true) {
               return handler.next(error);
             }
             final ok = await _refreshOnce();
-            if (!ok) return handler.next(error);
+            if (!ok || request.extra['sessionEpoch'] != _sessionEpoch) return handler.next(error);
             try {
               final retry = await this.dio.fetch<dynamic>(
                     error.requestOptions..extra['retried'] = true,
@@ -76,6 +92,20 @@ class HaruchipApi {
   VoidCallback? onSessionExpired;
 
   Completer<bool>? _refreshing;
+  int _sessionEpoch = 0;
+
+  /// 로그인/로그아웃/탈퇴 때 이전 세션의 진행 중인 refresh가 새 세션을 덮어쓰지 못하게 한다.
+  Future<void> replaceSession({required String access, required String refresh}) async {
+    final epoch = ++_sessionEpoch;
+    await _refreshing?.future;
+    if (epoch == _sessionEpoch) await tokens.save(access: access, refresh: refresh);
+  }
+
+  Future<void> clearSession() async {
+    final epoch = ++_sessionEpoch;
+    await _refreshing?.future;
+    if (epoch == _sessionEpoch) await tokens.clear();
+  }
 
   static String? _codeOf(dynamic data) {
     if (data is List<int>) {
@@ -89,6 +119,7 @@ class HaruchipApi {
     if (running != null) return running.future;
     final c = Completer<bool>();
     _refreshing = c;
+    final epoch = _sessionEpoch;
     () async {
       try {
         final refresh = await tokens.readRefresh();
@@ -97,18 +128,22 @@ class HaruchipApi {
           return;
         }
         final res = await dio.post<Map<String, dynamic>>(
-          '/api/auth/refresh',
+          '/api/v1/auth/refresh',
           data: {'refreshToken': refresh},
           options: Options(extra: {'skipAuth': true, 'retried': true}),
         );
         final body = res.data!;
+        if (epoch != _sessionEpoch) {
+          c.complete(false);
+          return;
+        }
         await tokens.save(access: body['accessToken'] as String, refresh: body['refreshToken'] as String);
         c.complete(true);
       } on DioException catch (e) {
         // 서버가 refresh 를 거부(401/403)했을 때만 로그아웃 — 지하철 등 네트워크 오류로
         // 유효한 refresh 토큰까지 지워 강제 로그아웃되던 문제 수정 (보안 리뷰 L-5)
         final status = e.response?.statusCode;
-        if (status == 401 || status == 403) {
+        if (epoch == _sessionEpoch && (status == 401 || status == 403)) {
           await tokens.clear();
           onSessionExpired?.call();
         }

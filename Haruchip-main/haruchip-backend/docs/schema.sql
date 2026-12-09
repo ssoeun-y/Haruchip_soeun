@@ -92,7 +92,7 @@ USE haruchip;
         id bigint not null auto_increment,
         user_id bigint,
         event_type varchar(16) not null check (event_type in ('SIGNUP','LOGIN','SOCIAL_LOGIN','REFRESH','LOGOUT','WITHDRAW')),
-        provider varchar(16) check (provider in ('LOCAL','GOOGLE','KAKAO','NAVER')),
+        provider varchar(16) check (provider in ('LOCAL','GOOGLE','KAKAO','NAVER','APPLE')),
         ip_address varchar(45),
         masked_identifier varchar(255),
         user_agent varchar(255),
@@ -246,7 +246,7 @@ USE haruchip;
         marketing_agreed_at datetime(6),
         required_terms_agreed_at datetime(6),
         updated_at datetime(6) not null,
-        provider varchar(16) not null check (provider in ('LOCAL','GOOGLE','KAKAO','NAVER')),
+        provider varchar(16) not null check (provider in ('LOCAL','GOOGLE','KAKAO','NAVER','APPLE')),
         role varchar(16) not null check (role in ('USER','ADMIN')),
         nickname varchar(20) not null,
         public_id varchar(36) not null,
@@ -256,6 +256,7 @@ USE haruchip;
         profile_image_url varchar(1024),
         email varchar(255),
         provider_id varchar(255) not null,
+        apple_refresh_ciphertext varchar(8192),
         primary key (id)
     ) engine=InnoDB;
 

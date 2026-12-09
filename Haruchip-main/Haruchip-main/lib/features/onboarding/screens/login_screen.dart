@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../../../design_system/colors.dart';
 import '../../../design_system/typography.dart';
 import '../../../services/api/haruchip_api.dart';
 import '../../../services/auth/auth_service.dart';
+import '../../../services/auth/apple_auth_service.dart';
 import '../../../services/auth/social_auth_errors.dart';
 import '../../../services/storage/user_session.dart';
 import '../../categories/providers/category_provider.dart';
@@ -13,15 +15,15 @@ import '../providers/legal_consent_provider.dart';
 import 'app_permission_screen.dart';
 import 'legal_consent_screen.dart';
 
-/// 소셜 로그인 종류 (2026-12-01: 애플 제거, 네이버 추가 → 카카오·네이버·구글 3종)
-enum SocialProvider { kakao, naver, google }
+/// 소셜 로그인 종류. Apple은 iOS에서 제공한다.
+enum SocialProvider { kakao, naver, google, apple }
 
 /// 온보딩 플로우의 "로그인" 단계.
 ///
 /// 전체 온보딩 순서(CLAUDE.md §8):
 /// 스플래시 → **로그인**(가입 약관 동의 포함) → 권한요청 → 카테고리 선택(다중) → 완료화면 → 메인셸
 ///
-/// 카카오·네이버·구글 SDK 로 토큰을 받아 하루칩 서버(`/api/auth/social/{provider}`)가 검증하고
+/// 카카오·네이버·구글·Apple SDK 로 토큰을 받아 하루칩 서버(`/api/v1/auth/login/{provider}`)가 검증하고
 /// 하루칩 토큰을 발급한다 ([AuthService]). Firebase 는 쓰지 않는다.
 /// 로그인은 앱을 재실행해도 유지된다 — 토큰은 보안 저장소에 있고, 앱 시작 시
 /// `AuthService.restoreSession()` 이 복원한다.
@@ -64,8 +66,9 @@ class _LoginScreenState extends State<LoginScreen> {
     if (container != null) {
       await container.read(legalConsentProvider.notifier).syncConsentToServer();
       await container.read(userSessionProvider.notifier).waitUntilReady();
-      if (!mounted || AuthService.instance.currentUser?.id != result.user.id)
+      if (!mounted || AuthService.instance.currentUser?.id != result.user.id) {
         return;
+      }
       if (!result.isNewUser &&
           container.read(categoryListProvider).isNotEmpty) {
         Navigator.of(context).pushAndRemoveUntil(
@@ -109,6 +112,7 @@ class _LoginScreenState extends State<LoginScreen> {
         SocialProvider.kakao => await auth.signInWithKakao(consent: consent),
         SocialProvider.naver => await auth.signInWithNaver(consent: consent),
         SocialProvider.google => await auth.signInWithGoogle(consent: consent),
+        SocialProvider.apple => await auth.signInWithApple(consent: consent),
       };
       if (!mounted) return;
       await _afterSignIn(result);
@@ -142,6 +146,7 @@ class _LoginScreenState extends State<LoginScreen> {
         SocialProvider.kakao => '카카오',
         SocialProvider.naver => '네이버',
         SocialProvider.google => '구글',
+        SocialProvider.apple => 'Apple',
       };
 
   @override
@@ -207,6 +212,31 @@ class _LoginScreenState extends State<LoginScreen> {
                 onPressed:
                     _isAnyLoading ? null : () => _signIn(SocialProvider.google),
               ),
+              if (AppleAuthService.supported) ...[
+                const SizedBox(height: 12),
+                if (_loading == SocialProvider.apple)
+                  const _SocialLoginButton(
+                    label: 'Apple 로그인 중...',
+                    background: Colors.black,
+                    foreground: Colors.white,
+                    loading: true,
+                    onPressed: null,
+                  )
+                else
+                  IgnorePointer(
+                    ignoring: _isAnyLoading,
+                    child: Opacity(
+                      opacity: _isAnyLoading ? 0.6 : 1,
+                      child: SignInWithAppleButton(
+                        key: const Key('login_apple'),
+                        height: 52,
+                        style: SignInWithAppleButtonStyle.black,
+                        borderRadius: const BorderRadius.all(Radius.circular(16)),
+                        onPressed: () => _signIn(SocialProvider.apple),
+                      ),
+                    ),
+                  ),
+              ],
               const SizedBox(height: 20),
               Text(
                 '로그인하면 하루칩 서버에 계정이 만들어지고, 기기를 바꿔도 데이터가 그대로 이어져요.',

@@ -47,6 +47,7 @@ app.*.map.json
 # 시크릿 관리 (CLAUDE.md §3) — 절대 평문 커밋 금지.
 # 2026-12-01 Firebase 제거 — 소셜 로그인 키(카카오/네이버)는 아래 로컬 파일로만 관리한다.
 android/social.properties
+env/social-auth.properties
 ios/Flutter/Secrets.xcconfig
 env/dev.json
 env/prod.json

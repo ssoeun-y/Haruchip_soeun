@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:kakao_flutter_sdk_user/kakao_flutter_sdk_user.dart';
 
 import '../api/api_config.dart';
@@ -28,6 +29,12 @@ class KakaoAuthService {
   }
 
   Future<String> obtainAccessToken() async {
+    if (kIsWeb) {
+      throw const AuthUnavailableException('웹 카카오 로그인은 아직 준비 중이에요. 앱에서 이용해주세요.');
+    }
+    if (SocialKeys.kakaoNativeAppKey.isEmpty) {
+      throw const AuthUnavailableException('카카오 네이티브 앱 키가 설정되지 않았어요.');
+    }
     await init();
     if (!_initialized) {
       throw const AuthUnavailableException('카카오 앱 키가 설정되지 않았어요 (KAKAO_NATIVE_APP_KEY).');

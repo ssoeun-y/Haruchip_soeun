@@ -39,6 +39,12 @@ public class WithdrawnUserPurger {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Result purge(Long userId) {
+        return purgeInCurrentTransaction(userId);
+    }
+
+    /** 즉시 탈퇴는 계정 비활성화와 파기를 같은 트랜잭션에서 수행한다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Result purgeInCurrentTransaction(Long userId) {
         User user = em.find(User.class, userId);
         if (user == null || !user.isDeleted()) return Result.NOT_WITHDRAWN;
 
@@ -71,10 +77,13 @@ public class WithdrawnUserPurger {
         bulk("delete from FriendRelationship x where x.owner.id = :u or x.target.id = :u", userId);
 
         // 4) 공유방(커플·군대): 혼자 남았던 방은 삭제, 다른 사람이 있으면 멤버에서만 뺀다
-        List<SharedSyncRoom> owned = em.createQuery("select s from SharedSyncRoom s where s.ownerId = :u", SharedSyncRoom.class)
-                .setParameter("u", userId).getResultList();
-        for (SharedSyncRoom room : owned) {
-            room.leave(userId);
+        List<SharedSyncRoom> affected = em.createQuery(
+                "select s from SharedSyncRoom s where s.ownerId = :u or s.updatedBy = :u or cast(s.memberUserIds as string) like :candidate",
+                SharedSyncRoom.class)
+                .setParameter("u", userId).setParameter("candidate", "%" + userId + "%").getResultList();
+        for (SharedSyncRoom room : affected) {
+            if (!room.isMember(userId) && !room.isOwner(userId) && !userId.equals(room.getUpdatedBy())) continue;
+            room.removeDeletedUser(userId);
             if (room.getMemberUserIds().isEmpty()) em.remove(room);
         }
 

@@ -805,7 +805,6 @@ class ScheduleRoomListNotifier extends Notifier<List<ScheduleRoom>> {
         if (room.id == roomId)
           room.copyWith(
             rounds: rounds,
-            settlementConfirmedAt: DateTime.now(),
           )
         else
           room,

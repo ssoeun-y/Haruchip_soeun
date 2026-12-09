@@ -56,7 +56,10 @@ public class SecurityConfig {
                                 "/api/auth/login",
                                 "/api/auth/social/*",
                                 "/api/auth/refresh",
-                                "/api/auth/logout").permitAll()
+                                "/api/auth/logout",
+                                "/api/v1/auth/login/*",
+                                "/api/v1/auth/refresh",
+                                "/api/v1/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/check-email", "/api/health").permitAll()
                         // 업로드 이미지 조회는 공개 (이미지 위젯이 인증 헤더를 못 붙임 — 파일명은 추측 불가능한 UUID)
                         .requestMatchers("/error").permitAll()

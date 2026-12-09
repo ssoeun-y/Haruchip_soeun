@@ -47,6 +47,6 @@ abstract final class SocialKeys {
   /// 구글: iOS 클라이언트 ID (Firebase 제거로 GoogleService-Info.plist 대신 여기서 넘긴다)
   static const googleIosClientId = String.fromEnvironment(
     'GOOGLE_IOS_CLIENT_ID',
-    defaultValue: '932846129523-ltb00kpjgot5s78a9n43iar45mt50ove.apps.googleusercontent.com',
+    defaultValue: '932846129523-k3t7n73798jvfkftrhdf5gn3cqho1k31.apps.googleusercontent.com',
   );
 }

@@ -125,6 +125,7 @@ public class AuthService {
 
         User existing = userRepository.findByProviderAndProviderId(provider, info.providerId()).orElse(null);
         if (existing != null) {
+            if (provider == AuthProvider.APPLE) existing.storeAppleRefreshCiphertext(info.appleEncryptedRefreshToken());
             existing.recordLogin(now());
             loginHistory.success(existing.getId(), LoginEventType.SOCIAL_LOGIN, provider, false);
             return issueTokens(existing, false);
@@ -145,6 +146,7 @@ public class AuthService {
                 .profileImageUrl(info.profileImageUrl())
                 .build();
         user.agreeTerms(true, true, Boolean.TRUE.equals(req.marketingAgreed()), now());
+        if (provider == AuthProvider.APPLE) user.storeAppleRefreshCiphertext(info.appleEncryptedRefreshToken());
         user.recordLogin(now());
         userRepository.save(user);
         loginHistory.success(user.getId(), LoginEventType.SOCIAL_LOGIN, provider, true);

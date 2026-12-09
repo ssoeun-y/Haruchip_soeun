@@ -13,7 +13,7 @@ class _Images implements HttpClientAdapter {
   Future<ResponseBody> fetch(
       RequestOptions o, Stream<Uint8List>? stream, Future<void>? cancel) async {
     calls.add(o);
-    if (o.path == '/api/auth/refresh') {
+    if (o.path == '/api/v1/auth/refresh') {
       return ResponseBody.fromString(
           jsonEncode({'accessToken': 'new', 'refreshToken': 'next'}), 200,
           headers: {

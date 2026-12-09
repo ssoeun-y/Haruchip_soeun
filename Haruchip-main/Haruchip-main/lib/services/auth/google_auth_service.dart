@@ -19,11 +19,18 @@ class GoogleAuthService {
 
   Future<void>? _initFuture;
 
-  Future<void> _ensureInitialized() {
-    return _initFuture ??= GoogleSignIn.instance.initialize(
+  Future<void> _ensureInitialized() async {
+    final future = _initFuture ??= GoogleSignIn.instance.initialize(
       clientId: defaultTargetPlatform == TargetPlatform.iOS ? SocialKeys.googleIosClientId : null,
       serverClientId: SocialKeys.googleServerClientId,
     );
+    try {
+      await future;
+    } catch (_) {
+      // 초기화 실패를 영구 캐시하지 않고 다음 로그인에서 재시도한다.
+      if (identical(_initFuture, future)) _initFuture = null;
+      rethrow;
+    }
   }
 
   /// 구글 계정 선택 → idToken 반환. 취소하면 [AuthCancelledException].
@@ -31,8 +38,8 @@ class GoogleAuthService {
     if (kIsWeb) {
       throw const AuthUnavailableException('웹에서는 아직 구글 로그인을 지원하지 않아요. 앱에서 이용해주세요.');
     }
-    await _ensureInitialized();
     try {
+      await _ensureInitialized();
       final account = await GoogleSignIn.instance.authenticate();
       final idToken = account.authentication.idToken;
       if (idToken == null) {
@@ -41,7 +48,7 @@ class GoogleAuthService {
       return idToken;
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) throw const AuthCancelledException();
-      rethrow;
+      throw AuthUnavailableException('구글 로그인 설정 또는 인증을 확인해주세요 (${e.code.name}).');
     }
   }
 

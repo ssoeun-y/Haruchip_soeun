@@ -5,9 +5,9 @@ import com.haruchip.global.error.ErrorCode;
 
 import java.util.Locale;
 
-/** 가입 경로. Flutter {@code AppUser.provider} 의 'local' | 'google' | 'kakao' | 'naver' 와 1:1. (애플 로그인은 2026-12-01 제거) */
+/** 가입 경로. Flutter {@code AppUser.provider} 의 local/google/kakao/naver/apple 와 1:1. */
 public enum AuthProvider {
-    LOCAL, GOOGLE, KAKAO, NAVER;
+    LOCAL, GOOGLE, KAKAO, NAVER, APPLE;
 
     /** 클라이언트에 내려줄 소문자 값 ('google') */
     public String toClient() {

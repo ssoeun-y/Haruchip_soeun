@@ -20,11 +20,18 @@ public record SocialLoginRequest(
         @Size(max = 20) String nickname,
         Boolean serviceTermsAgreed,
         Boolean privacyPolicyAgreed,
-        Boolean marketingAgreed
+        Boolean marketingAgreed,
+        @Size(max = 4096) String authorizationCode,
+        @Size(max = 128) String nonce
 ) {
     /** 토큰만 넘기는 기존 호출 호환 */
     public SocialLoginRequest(String idToken, String accessToken, String nickname) {
-        this(idToken, accessToken, nickname, null, null, null);
+        this(idToken, accessToken, nickname, null, null, null, null, null);
+    }
+
+    public SocialLoginRequest(String idToken, String accessToken, String nickname,
+                              Boolean serviceTermsAgreed, Boolean privacyPolicyAgreed, Boolean marketingAgreed) {
+        this(idToken, accessToken, nickname, serviceTermsAgreed, privacyPolicyAgreed, marketingAgreed, null, null);
     }
 
     public boolean hasRequiredConsent() {

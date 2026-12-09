@@ -299,14 +299,11 @@ class ApiRoomRemote implements RoomRemote {
   static ScheduleRoom roomFromJson(Map<String, dynamic> j) {
     final members = ((j['members'] as List?) ?? const [])
         .whereType<Map>()
-        .map((m) => RoomMember(
-              uid: m['uid'] as String? ?? '',
-              name: m['name'] as String? ?? '멤버',
-              icon: m['icon'] as String? ?? '🙂',
-              colorHex: m['colorHex'] as String? ?? '#DFE7FD',
-              isHost: m['isHost'] as bool? ?? false,
-              isCoHost: m['isCoHost'] as bool? ?? false,
-            ))
+        .map((m) => RoomMember.fromJson({
+              ...Map<String, dynamic>.from(m),
+              'name': m['name'] ?? '멤버',
+              'icon': m['icon'] ?? '🙂',
+            }))
         .toList();
     final dates = <String, List<String>>{};
     ((j['dates'] as Map?) ?? const {}).forEach((k, v) {

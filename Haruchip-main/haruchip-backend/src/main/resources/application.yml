@@ -53,6 +53,12 @@ haruchip:
     naver:
       # 네이버 애플리케이션 Client ID — 토큰이 하루칩 앱에서 발급됐는지 검증할 때 비교 (비면 네이버 로그인 거부)
       client-id: ${NAVER_CLIENT_ID:}
+    apple:
+      client-id: ${APPLE_CLIENT_ID:}
+      team-id: ${APPLE_TEAM_ID:}
+      key-id: ${APPLE_KEY_ID:}
+      private-key-path: ${APPLE_PRIVATE_KEY_PATH:}
+      token-encryption-key: ${APPLE_TOKEN_ENCRYPTION_KEY:}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}
   # 시도 횟수 제한 (보안 리뷰 H-2·M-2·M-4) — 기본값은 RateLimitProperties 참고
@@ -67,7 +73,7 @@ haruchip:
   storage:
     dir: ${HARUCHIP_STORAGE_DIR:./uploads}
     public-base-url: ${HARUCHIP_PUBLIC_BASE_URL:}
-  # 보관 기간 지난 데이터 영구 삭제 (soyung.md §29). 영구 삭제라 기본 꺼짐 — 확인 후 HARUCHIP_RETENTION_ENABLED=true
+  # 기존 탈퇴 보관 계정/로그인 기록/휴지통 배치 영구 삭제. 신규 회원 탈퇴는 즉시 삭제.
   retention:
     enabled: ${HARUCHIP_RETENTION_ENABLED:false}
     withdrawn-user-days: 15

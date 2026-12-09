@@ -111,6 +111,13 @@ void main() {
       expect(recalculated.payments, {'하루': 80000, '서연': 40000});
       expect(recalculated.settlementConfirmedAt, isNotNull);
     });
+
+    test('차수 초안 저장은 송금 확정으로 처리하지 않는다', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(scheduleRoomsProvider.notifier).saveMultiRoundSettlement('room-1', const []);
+      expect(container.read(scheduleRoomsProvider).first.settlementConfirmedAt, isNull);
+    });
   });
 
   group('bestDateFor', () {

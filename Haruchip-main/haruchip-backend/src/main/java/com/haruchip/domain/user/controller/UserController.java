@@ -6,6 +6,7 @@ import com.haruchip.domain.user.dto.LoginHistoryResponse;
 import com.haruchip.domain.user.dto.PublicUserResponse;
 import com.haruchip.domain.user.dto.UpdateProfileRequest;
 import com.haruchip.domain.user.service.UserService;
+import com.haruchip.domain.user.service.AccountDeletionService;
 import com.haruchip.global.security.AuthUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -23,11 +24,12 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/users")
+@RequestMapping({"/api/users", "/api/v1/users"})
 @RequiredArgsConstructor
 public class UserController {
 
     private final UserService userService;
+    private final AccountDeletionService accountDeletion;
 
     /** 내 정보 (앱 재실행 시 세션 복원용 — FirebaseAuth.currentUser 대체) */
     @GetMapping("/me")
@@ -50,7 +52,7 @@ public class UserController {
     /** 회원 탈퇴 — 클라이언트는 확인 다이얼로그를 거친 뒤 호출한다. */
     @DeleteMapping("/me")
     public ResponseEntity<Void> withdraw(@AuthenticationPrincipal AuthUser me) {
-        userService.withdraw(me.id());
+        accountDeletion.delete(me.id());
         return ResponseEntity.noContent().build();
     }
 

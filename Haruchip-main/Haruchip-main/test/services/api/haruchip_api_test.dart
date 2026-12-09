@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -15,7 +16,7 @@ class _Server implements HttpClientAdapter {
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? s, Future<void>? c) async {
     calls.add('${o.method} ${o.path} ${o.headers['Authorization'] ?? '-'}');
-    final r = routes[o.path]!(o);
+    final r = await routes[o.path]!(o);
     if (r is DioException) throw r;
     final (status, body) = r as (int, Object?);
     return ResponseBody.fromString(jsonEncode(body), status, headers: {
@@ -58,13 +59,13 @@ void main() {
       server.routes['/api/users/me'] = (o) => o.headers['Authorization'] == 'Bearer new-access'
           ? (200, {'id': '1'})
           : (401, {'status': 401, 'code': 'A004', 'message': '토큰이 만료되었습니다.'});
-      server.routes['/api/auth/refresh'] = (o) => (200, {'accessToken': 'new-access', 'refreshToken': 'refresh-2'});
+      server.routes['/api/v1/auth/refresh'] = (o) => (200, {'accessToken': 'new-access', 'refreshToken': 'refresh-2'});
 
       final me = await api.get<Map<String, dynamic>>('/api/users/me');
 
       expect(me, {'id': '1'});
       expect(await tokens.readRefresh(), 'refresh-2');
-      expect(server.calls.where((c) => c.startsWith('POST /api/auth/refresh')).length, 1);
+      expect(server.calls.where((c) => c.startsWith('POST /api/v1/auth/refresh')).length, 1);
     });
 
     test('refresh 중 네트워크 오류면 토큰을 지우지 않는다 — 강제 로그아웃 방지 (보안 리뷰 L-5)', () async {
@@ -72,7 +73,7 @@ void main() {
       var expired = false;
       api.onSessionExpired = () => expired = true;
       server.routes['/api/users/me'] = (o) => (401, {'status': 401, 'code': 'A004', 'message': 'expired'});
-      server.routes['/api/auth/refresh'] = (o) =>
+      server.routes['/api/v1/auth/refresh'] = (o) =>
           DioException(requestOptions: o, type: DioExceptionType.connectionTimeout);
 
       await expectLater(api.get<Map<String, dynamic>>('/api/users/me'), throwsA(isA<ApiException>()));
@@ -85,7 +86,7 @@ void main() {
       var expired = false;
       api.onSessionExpired = () => expired = true;
       server.routes['/api/users/me'] = (o) => (401, {'status': 401, 'code': 'A004', 'message': 'expired'});
-      server.routes['/api/auth/refresh'] = (o) => (401, {'status': 401, 'code': 'A005', 'message': '다시 로그인해주세요.'});
+      server.routes['/api/v1/auth/refresh'] = (o) => (401, {'status': 401, 'code': 'A005', 'message': '다시 로그인해주세요.'});
 
       await expectLater(api.get<Map<String, dynamic>>('/api/users/me'), throwsA(isA<ApiException>()));
       expect(await tokens.readRefresh(), isNull);
@@ -99,6 +100,36 @@ void main() {
         api.get<Map<String, dynamic>>('/api/rooms/x'),
         throwsA(isA<ApiException>().having((e) => e.code, 'code', 'R001').having((e) => e.status, 'status', 404)),
       );
+    });
+
+    test('삭제된 계정의 access 토큰 거부(A003)는 기기 세션을 지운다', () async {
+      final (api, server, tokens) = await _api();
+      var expired = false;
+      api.onSessionExpired = () => expired = true;
+      server.routes['/api/users/me'] = (o) => (401, {'code': 'A003', 'message': '유효하지 않은 토큰입니다.'});
+      await expectLater(api.get('/api/users/me'), throwsA(isA<ApiException>()));
+      expect(await tokens.readAccess(), isNull);
+      expect(await tokens.readRefresh(), isNull);
+      expect(expired, isTrue);
+    });
+
+    test('로그아웃 중 늦게 도착한 refresh 응답은 세션을 되살리지 않는다', () async {
+      final (api, server, tokens) = await _api();
+      final started = Completer<void>();
+      final response = Completer<Object>();
+      server.routes['/api/users/me'] = (o) => (401, {'code': 'A004', 'message': 'expired'});
+      server.routes['/api/v1/auth/refresh'] = (o) {
+        started.complete();
+        return response.future;
+      };
+      final pending = expectLater(api.get('/api/users/me'), throwsA(isA<ApiException>()));
+      await started.future;
+      final logout = api.clearSession();
+      response.complete((200, {'accessToken': 'late-access', 'refreshToken': 'late-refresh'}));
+      await logout;
+      await pending;
+      expect(await tokens.readAccess(), isNull);
+      expect(await tokens.readRefresh(), isNull);
     });
   });
 }

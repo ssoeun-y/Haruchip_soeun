@@ -29,7 +29,7 @@
 			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.googleusercontent.apps.932846129523-ltb00kpjgot5s78a9n43iar45mt50ove</string>
+				<string>$(GOOGLE_IOS_REVERSED_CLIENT_ID)</string>
 				<string>kakao$(KAKAO_NATIVE_APP_KEY)</string>
 				<string>$(NAVER_URL_SCHEME)</string>
 			</array>

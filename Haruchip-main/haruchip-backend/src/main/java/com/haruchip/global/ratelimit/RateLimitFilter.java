@@ -64,8 +64,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if ("POST".equals(m)) {
             if (p.equals("/api/auth/login")) return new Rule("login:ip:" + ip, props.loginPerIp(), MINUTE);
             if (p.equals("/api/auth/signup")) return new Rule("signup:ip:" + ip, props.signupPerIp(), HOUR);
-            if (p.startsWith("/api/auth/social/")) return new Rule("social:ip:" + ip, props.socialPerIp(), MINUTE);
-            if (p.equals("/api/auth/refresh")) return new Rule("refresh:ip:" + ip, props.refreshPerIp(), MINUTE);
+            if (p.startsWith("/api/auth/social/") || p.startsWith("/api/v1/auth/login/"))
+                return new Rule("social:ip:" + ip, props.socialPerIp(), MINUTE);
+            if (p.equals("/api/auth/refresh") || p.equals("/api/v1/auth/refresh"))
+                return new Rule("refresh:ip:" + ip, props.refreshPerIp(), MINUTE);
             Long user = currentUserId();
             if (user != null) {
                 if (p.equals("/api/rooms/join") || (p.startsWith("/api/shared-rooms/") && p.endsWith("/join"))) {
@@ -78,7 +80,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         if ("GET".equals(m)) {
             if (p.equals("/api/auth/check-email")) return new Rule("checkemail:ip:" + ip, props.checkEmailPerIp(), MINUTE);
-            if (p.equals("/api/users/search") || p.equals("/api/users/check-handle")) {
+            if (p.equals("/api/users/search") || p.equals("/api/users/check-handle")
+                    || p.equals("/api/v1/users/search") || p.equals("/api/v1/users/check-handle")) {
                 Long user = currentUserId();
                 if (user != null) return new Rule("search:user:" + user, props.searchPerUser(), MINUTE);
             }

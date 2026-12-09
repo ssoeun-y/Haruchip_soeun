@@ -181,8 +181,9 @@ void main() {
       await tester.ensureVisible(find.text('회원 탈퇴 (계정 영구 삭제)'));
       await tester.tap(find.text('회원 탈퇴 (계정 영구 삭제)'));
       await tester.pumpAndSettle();
-      // 서버는 계정을 비활성화(Soft Delete)하므로 "즉시 파기" 문구 대신 실제 동작을 안내한다 (2026-12-01)
-      expect(find.textContaining('계정이 즉시 비활성화되고 모든 기기에서 로그아웃'), findsOneWidget);
+      // 즉시 파기 정책과 실제 서버 동작이 일치해야 한다.
+      expect(find.textContaining('계정과 개인 데이터가 즉시 영구 삭제되고 모든 기기에서 로그아웃'), findsOneWidget);
+      expect(find.textContaining('15일 후'), findsNothing);
       expect(find.text('즉시 탈퇴'), findsOneWidget);
       await tester.tap(find.text('취소'));
       await tester.pumpAndSettle();

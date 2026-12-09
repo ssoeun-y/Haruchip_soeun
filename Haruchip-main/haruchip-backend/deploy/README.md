@@ -1,5 +1,7 @@
 # 하루칩 운영 DB / 배포
 
+Oracle Ubuntu에서 Docker 없이 MariaDB+systemd+Nginx+cron으로 운영하려면 [네이티브 배포 가이드](native/README.md)를 사용한다. 두 방식은 같은 서버 DB/포트에서 동시에 사용하지 않는다. 백업은 7일 초과 성공분을 회전한다.
+
 현재 실제 클라우드 서버나 유료 자원은 만들지 않는다. 기존 Mac MySQL(3306), MariaDB(3307), `haruchip` 데이터는 보존한다.
 
 ## 구성
@@ -17,6 +19,20 @@ Flyway는 prod에서만 켠다. local의 기존 Hibernate update는 유지한다
 3. `docker compose --env-file .env.prod up -d --build` 실행. 최초 prod 기동에서 Flyway → Hibernate validate 순서로 동작한다.
 4. HTTPS 프록시를 설치하고 신뢰 프록시에서 전달 헤더를 덮어쓴다. CORS_ALLOWED_ORIGINS는 실제 앱 웹 도메인, HARUCHIP_PUBLIC_BASE_URL은 공개 HTTPS 주소로 설정한다. API_BASE_URL도 Flutter 릴리스 빌드에 HTTPS 주소로 주입한다.
 5. health 응답과 로그인·친구·방·사진 권한 검사를 확인한다. 실제 소셜 로그인은 사용자 키 발급과 기기 테스트가 필요하다.
+
+### Apple 인증을 운영 서버에서 켤 때
+
+Apple Team ID, Key ID, Client ID, token encryption key를 비공개 `.env.prod`에 입력한다.
+`APPLE_KEY_FILE`은 서버의 Git 저장소 밖에 보관한 .p8 파일의 실제 절대 경로이며,
+컨테이너의 비특권 실행 계정이 읽을 수 있도록 최소 권한만 설정한다. .p8는 빌드 이미지에 복사하지 않는다.
+동일 DB를 사용하는 서버들은 반드시 동일한 token encryption key를 사용하고 보안 백업한다.
+
+```sh
+docker compose -f docker-compose.yml -f compose.apple.yml --env-file .env.prod config --quiet
+docker compose -f docker-compose.yml -f compose.apple.yml --env-file .env.prod up -d --build
+```
+
+키 발급 전에는 기본 compose만 사용한다. Apple 인증은 비활성 상태이며 다른 소셜 로그인과 DB는 기존대로 동작한다.
 
 ## 백업 / 복원
 

@@ -39,10 +39,11 @@ dependencies:
   # 하루칩 백엔드(Spring Boot) 통신 + 토큰 보안 저장 (2026-12-01 Firebase 대체)
   dio: ^5.9.1
   flutter_secure_storage: ^11.2.0
-  # 소셜 로그인: 구글 · 카카오 · 네이버 (애플 제거)
+  # 소셜 로그인: 구글 · 카카오 · 네이버 · Apple(iOS)
   google_sign_in: ^7.1.1
   kakao_flutter_sdk_user: ^2.1.0
   flutter_naver_login: ^2.1.1
+  sign_in_with_apple: ^6.1.4
   crypto: ^3.0.7
   image_picker: ^1.2.0
   shared_preferences: ^2.5.6

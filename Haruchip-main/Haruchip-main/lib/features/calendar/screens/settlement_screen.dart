@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../design_system/colors.dart';
 import '../../../design_system/typography.dart';
+import '../logic/receipt_ocr_parser.dart';
 import '../logic/settlement_calculator.dart';
 import '../models/schedule_room.dart';
 import '../providers/schedule_room_provider.dart';
+import 'settlement_transfer_screen.dart';
 
 /// 다차수 & 예외 공제 스마트 정산 화면
 class SettlementScreen extends ConsumerStatefulWidget {
@@ -24,36 +27,18 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
     return Color(int.parse('FF$clean', radix: 16));
   }
 
-  void _handleSend(
-    BuildContext context,
-    String provider,
-    String toName,
-    int amount,
-  ) {
-    final label = provider == 'kakao' ? '카카오페이' : '토스';
-    Clipboard.setData(ClipboardData(text: '$toName $amount원'));
-    ref
-        .read(scheduleRoomsProvider.notifier)
-        .recordSettlementConfirmation(widget.roomId);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '💸 $label 송금 정보 복사 완료 — $toName에게 $amount원',
-        ),
-      ),
-    );
-  }
-
-  void _showAddRoundDialog(ScheduleRoom room) {
-    final titleController = TextEditingController(text: '${room.rounds.length + 1}차 ');
-    final amountController = TextEditingController();
-    String selectedPayerUid = room.members.isNotEmpty ? room.members.first.uid : '';
-    final selectedAttendees = room.members.map((m) => m.uid).toSet();
+  void _showAddRoundDialog(ScheduleRoom room, {SettlementRound? existing}) {
+    final titleController = TextEditingController(text: existing?.title ?? '${room.rounds.length + 1}차 ');
+    final amountController = TextEditingController(text: existing?.totalAmount.toString());
+    String selectedPayerUid = existing?.payerUid ?? (room.members.isNotEmpty ? room.members.first.uid : '');
+    final selectedAttendees = existing?.attendeeUids.toSet() ?? room.members.map((m) => m.uid).toSet();
 
     final exceptionNameController = TextEditingController();
     final exceptionAmountController = TextEditingController();
     final exemptMembers = <String>{};
-    final tempExceptions = <SettlementException>[];
+    final tempExceptions = <SettlementException>[...?existing?.exceptions];
+    bool readingReceipt = false;
+    String? receiptMessage;
 
     showModalBottomSheet<void>(
       context: context,
@@ -89,8 +74,8 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          '🧾 정산 차수 추가',
+                        Text(
+                          existing == null ? '🧾 정산 차수 추가' : '🧾 정산 차수 수정',
                           style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                         ),
                         IconButton(
@@ -107,6 +92,47 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          const Text('영수증 · 카드 결제내역', style: TextStyle(fontWeight: FontWeight.bold)),
+                          for (final source in [ImageSource.camera, ImageSource.gallery])
+                            OutlinedButton.icon(
+                              icon: Icon(source == ImageSource.camera ? Icons.camera_alt_outlined : Icons.photo_library_outlined),
+                              label: Text(source == ImageSource.camera ? '영수증 촬영' : '결제내역 캡처 선택'),
+                              onPressed: readingReceipt ? null : () async {
+                                setModalState(() { readingReceipt = true; receiptMessage = null; });
+                                try {
+                                  final image = await ImagePicker().pickImage(source: source, maxWidth: 2000);
+                                  if (image == null || !modalCtx.mounted) return;
+                                  final text = await const MethodChannel('com.haruchip.app/receipt_ocr').invokeMethod<String>('recognize', {'path': image.path});
+                                  if (!modalCtx.mounted) return;
+                                  final drafts = parseReceiptDrafts(text ?? '');
+                                  if (drafts.isEmpty) {
+                                    setModalState(() => receiptMessage = '금액을 인식하지 못했어요. 직접 입력해 주세요.');
+                                    return;
+                                  }
+                                  final draft = await showDialog<ReceiptDraft>(context: modalCtx, builder: (ctx) => SimpleDialog(
+                                    title: const Text('정산에 사용할 결제금액 선택'),
+                                    children: [
+                                      for (final item in drafts)
+                                        SimpleDialogOption(onPressed: () => Navigator.pop(ctx, item), child: Text('${item.title.isEmpty ? '금액 후보' : item.title} · ${item.amount}원')),
+                                      SimpleDialogOption(onPressed: () => Navigator.pop(ctx), child: const Text('직접 입력')),
+                                    ],
+                                  ));
+                                  if (draft == null || !modalCtx.mounted) return;
+                                  setModalState(() {
+                                    amountController.text = draft.amount.toString();
+                                    if (draft.title.isNotEmpty) titleController.text = '${existing?.roundNumber ?? room.rounds.length + 1}차 ${draft.title}';
+                                    receiptMessage = '인식 결과를 원본과 대조한 뒤 수정하고 저장해 주세요. 취소·환불 및 중복 결제도 확인하세요.';
+                                  });
+                                } catch (_) {
+                                  if (modalCtx.mounted) setModalState(() => receiptMessage = '이 기기에서 이미지 인식이 어렵습니다. 직접 입력해 주세요.');
+                                } finally {
+                                  if (modalCtx.mounted) setModalState(() => readingReceipt = false);
+                                }
+                              },
+                            ),
+                          if (readingReceipt) const LinearProgressIndicator(),
+                          if (receiptMessage != null) Text(receiptMessage!),
+                          const SizedBox(height: 14),
                           const Text('차수 이름', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
                           const SizedBox(height: 6),
                           TextField(
@@ -306,7 +332,7 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
                     child: SizedBox(
                       width: double.infinity,
                       child: ElevatedButton(
-                        onPressed: () {
+                        onPressed: readingReceipt ? null : () {
                           final totalAmt = int.tryParse(amountController.text) ?? 0;
                           if (titleController.text.trim().isEmpty || totalAmt <= 0) {
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -316,8 +342,8 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
                           }
 
                           final newRound = SettlementRound(
-                            id: 'round-${DateTime.now().microsecondsSinceEpoch}',
-                            roundNumber: room.rounds.length + 1,
+                            id: existing?.id ?? 'round-${DateTime.now().microsecondsSinceEpoch}',
+                            roundNumber: existing?.roundNumber ?? room.rounds.length + 1,
                             title: titleController.text.trim(),
                             payerUid: selectedPayerUid,
                             totalAmount: totalAmt,
@@ -325,7 +351,7 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
                             exceptions: tempExceptions,
                           );
 
-                          final updatedRounds = [...room.rounds, newRound];
+                          final updatedRounds = existing == null ? [...room.rounds, newRound] : [for (final r in room.rounds) if (r.id == existing.id) newRound else r];
                           ref.read(scheduleRoomsProvider.notifier).saveMultiRoundSettlement(room.id, updatedRounds);
                           Navigator.of(modalCtx).pop();
                         },
@@ -527,6 +553,8 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
                                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                                 ),
                               ),
+                              if (room.members.any((m) => m.uid == ref.watch(currentUserProfileProvider).uid && m.canManageRoom))
+                                IconButton(tooltip: '차수 수정', onPressed: () => _showAddRoundDialog(room, existing: r), icon: const Icon(Icons.edit_outlined)),
                               const SizedBox(width: 8),
                               Text(
                                 '${r.totalAmount}원',
@@ -707,37 +735,21 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ElevatedButton(
-                                onPressed: () => _handleSend(context, 'kakao', nameOf(tx.to), tx.amount),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFFFEE500),
-                                  foregroundColor: const Color(0xFF3C1E1E),
-                                  padding: const EdgeInsets.symmetric(vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  elevation: 0,
-                                ),
-                                child: const Text('카카오페이 송금', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                              ),
+                        if (tx.from == ref.watch(currentUserProfileProvider).uid)
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: () {
+                                final recipient = room.members.where((m) => m.uid == tx.to).firstOrNull;
+                                if (recipient == null) return;
+                                Navigator.of(context).push(MaterialPageRoute<void>(
+                                  builder: (_) => SettlementTransferScreen(recipient: recipient, amount: tx.amount),
+                                ));
+                              },
+                              child: const Text('송금하기'),
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: ElevatedButton(
-                                onPressed: () => _handleSend(context, 'toss', nameOf(tx.to), tx.amount),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF0064FF),
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  elevation: 0,
-                                ),
-                                child: const Text('토스 송금', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+
                       ],
                     ),
                   ),

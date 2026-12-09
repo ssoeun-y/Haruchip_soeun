@@ -8,6 +8,12 @@ public record SocialUserInfo(
         String providerId,
         String email,
         String name,
-        String profileImageUrl
+        String profileImageUrl,
+        String appleEncryptedRefreshToken
 ) {
+    public SocialUserInfo(AuthProvider provider, String providerId, String email, String name, String profileImageUrl) {
+        this(provider, providerId, email, name, profileImageUrl, null);
+    }
+
+    @Override public String toString() { return "SocialUserInfo[redacted]"; }
 }

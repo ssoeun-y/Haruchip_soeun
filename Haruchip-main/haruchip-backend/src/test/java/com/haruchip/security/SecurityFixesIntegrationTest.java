@@ -92,9 +92,9 @@ class SecurityFixesIntegrationTest extends ApiTestSupport {
 
         mvc.perform(json(delete("/api/users/me"), host, null)).andExpect(status().isNoContent());
 
-        mvc.perform(json(get("/api/rooms"), host, null)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("A009"));
-        mvc.perform(json(post("/api/rooms/" + roomId + "/comments"), host, Map.of("content", "유령 글"))).andExpect(status().isForbidden());
-        mvc.perform(json(get("/api/friends"), host, null)).andExpect(status().isForbidden());
+        mvc.perform(json(get("/api/rooms"), host, null)).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("A003"));
+        mvc.perform(json(post("/api/rooms/" + roomId + "/comments"), host, Map.of("content", "유령 글"))).andExpect(status().isUnauthorized());
+        mvc.perform(json(get("/api/friends"), host, null)).andExpect(status().isUnauthorized());
 
         mvc.perform(json(get("/api/rooms/" + roomId), member, null))
                 .andExpect(status().isOk())

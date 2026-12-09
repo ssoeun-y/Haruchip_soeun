@@ -4,4 +4,4 @@ KAKAO_NATIVE_APP_KEY=
 # 네이버 개발자센터 > 애플리케이션 > Client ID / Client Secret / 서비스명
 NAVER_CLIENT_ID=
 NAVER_CLIENT_SECRET=
-NAVER_CLIENT_NAME=하루칩
+NAVER_CLIENT_NAME=Haruchip

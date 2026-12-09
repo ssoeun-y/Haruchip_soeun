@@ -43,6 +43,9 @@ class GroupMember {
     bool isCoHost = false,
     this.icon = '👤',
     this.usesCustomProfile = false,
+    this.payoutBankName,
+    this.payoutAccountNumber,
+    this.payoutAccountHolder,
   })  : userId = userId ?? uid ?? '',
         nickname = nickname ?? name ?? '',
         profileImageUrl = profileImageUrl ?? customPhotoUrl,
@@ -72,6 +75,11 @@ class GroupMember {
 
   /// 모임 전용 프로필 사용 여부 (기존 UI 호환)
   final bool usesCustomProfile;
+
+  /// 수취인이 등록한 계좌 표시용 정보. 서버 등록 API가 연결되기 전에는 null.
+  final String? payoutBankName;
+  final String? payoutAccountNumber;
+  final String? payoutAccountHolder;
 
   /// 하위 호환용 게터 (`RoomMember` 인터페이스 유지)
   String get uid => userId;
@@ -119,6 +127,9 @@ class GroupMember {
       role: resolvedRole,
       icon: icon ?? this.icon,
       usesCustomProfile: usesCustomProfile ?? this.usesCustomProfile,
+      payoutBankName: payoutBankName,
+      payoutAccountNumber: payoutAccountNumber,
+      payoutAccountHolder: payoutAccountHolder,
     );
   }
 
@@ -141,6 +152,11 @@ class GroupMember {
       };
 
   factory GroupMember.fromJson(Map<String, dynamic> json) {
+    final payout = json['payout'];
+    String? payoutText(String key) {
+      final value = payout is Map ? payout[key] : null;
+      return value is String && value.trim().isNotEmpty ? value.trim() : null;
+    }
     final rawRole = json['role'] as String?;
     final parsedRole = rawRole != null
         ? GroupRole.fromJson(rawRole)
@@ -162,6 +178,9 @@ class GroupMember {
       role: parsedRole,
       icon: json['icon'] as String? ?? '👤',
       usesCustomProfile: json['usesCustomProfile'] as bool? ?? false,
+      payoutBankName: payoutText('bankName'),
+      payoutAccountNumber: payoutText('accountNumber'),
+      payoutAccountHolder: payoutText('accountHolder'),
     );
   }
 }

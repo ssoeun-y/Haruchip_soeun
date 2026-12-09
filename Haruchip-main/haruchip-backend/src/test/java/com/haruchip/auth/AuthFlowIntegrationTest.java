@@ -171,7 +171,7 @@ class AuthFlowIntegrationTest {
                         .content(om.writeValueAsString(Map.of("refreshToken", body.get("refreshToken").asText()))))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/users/me").header("Authorization", "Bearer " + access))
-                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("A009"));
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("A003"));
 
         signup(email, "haruchip456", "재가입");
     }

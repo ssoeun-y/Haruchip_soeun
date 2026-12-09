@@ -1,6 +1,7 @@
 package com.haruchip.global.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.util.List;
 
@@ -19,12 +20,27 @@ import java.util.List;
  * 목록이 비어 있으면 해당 소셜 로그인은 "설정 미완료(A008)" 로 거부된다 — 조용히 통과시키지 않는다.
  */
 @ConfigurationProperties(prefix = "haruchip.oauth")
-public record OAuthProperties(Google google, Kakao kakao, Naver naver) {
+public record OAuthProperties(Google google, Kakao kakao, Naver naver, Apple apple) {
 
+    @ConstructorBinding
     public OAuthProperties {
         if (google == null) google = new Google(List.of(), null);
         if (kakao == null) kakao = new Kakao(null, null, null);
         if (naver == null) naver = new Naver(null, null, null);
+        if (apple == null) apple = new Apple(null, null, null, null, null);
+    }
+
+    public OAuthProperties(Google google, Kakao kakao, Naver naver) {
+        this(google, kakao, naver, null);
+    }
+
+    public record Apple(String clientId, String teamId, String keyId, String privateKeyPath,
+                        String tokenEncryptionKey) {
+        public boolean configured() {
+            return java.util.stream.Stream.of(clientId, teamId, keyId, privateKeyPath, tokenEncryptionKey)
+                    .allMatch(v -> v != null && !v.isBlank());
+        }
+        @Override public String toString() { return "Apple[redacted]"; }
     }
 
     public record Google(List<String> clientIds, String jwkSetUri) {

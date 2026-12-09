@@ -10,6 +10,7 @@ import 'core/theme/app_font_settings_provider.dart';
 import 'design_system/colors.dart';
 import 'features/calendar/data/room_remote.dart';
 import 'features/onboarding/screens/splash_screen.dart';
+import 'features/onboarding/screens/login_screen.dart';
 import 'features/widgets/logic/home_widget_data.dart';
 import 'features/widgets/providers/home_widget_provider.dart';
 import 'features/widgets/services/home_widget_sync_service.dart';
@@ -25,6 +26,8 @@ import 'services/storage/local_store.dart';
 import 'services/storage/user_data_remote.dart';
 import 'services/storage/user_scoped_local_store.dart';
 import 'services/storage/user_session.dart';
+
+final _appNavigatorKey = GlobalKey<NavigatorState>();
 
 /// 전역 스크롤바 비노출 및 마우스/터치 드래그 제스처 인에이블러
 class HaruAppScrollBehavior extends MaterialScrollBehavior {
@@ -69,7 +72,21 @@ void main() async {
   final prefs = await SharedPreferences.getInstance();
 
   final api = HaruchipApi(tokens: SecureTokenStore());
-  AuthService.instance.configure(api);
+  AuthService.instance.configure(api, onSessionExpired: () {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (AuthService.instance.isLoggedIn) return;
+      _appNavigatorKey.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false,
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }, onAccountDeleted: (uid) async {
+    // 다른 계정의 기기 캐시는 유지하고 탈퇴한 계정의 로컬 데이터만 제거한다.
+    final keys = prefs.getKeys().where((key) => key.startsWith('u.$uid.')).toList();
+    for (final key in keys) {
+      await prefs.remove(key);
+    }
+  });
   // 구글 캘린더 실제 전송 (soyung.md §30) — Android·iOS 에서만. 구글 이벤트 ID 매핑은 이 기기에만 저장.
   if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
     ExternalCalendarPushService.instance.configureGoogle(
@@ -141,6 +158,7 @@ class HaruChipApp extends ConsumerWidget {
 
     return MaterialApp(
       title: '하루칩',
+      navigatorKey: _appNavigatorKey,
       debugShowCheckedModeBanner: false,
       scrollBehavior: const HaruAppScrollBehavior(),
       // 폰 글씨 크기 설정 + 앱 내 글자 크기 설정을 합산하되 최대 1.3배까지만 — 그 이상은 레이아웃이 깨진다.

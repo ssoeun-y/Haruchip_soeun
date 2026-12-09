@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../models/user/app_user.dart';
 import '../api/haruchip_api.dart';
+import 'apple_auth_service.dart';
 import 'google_auth_service.dart';
 import 'kakao_auth_service.dart';
 import 'naver_auth_service.dart';
@@ -45,13 +46,19 @@ class AuthService {
   static final AuthService instance = AuthService._();
 
   HaruchipApi? _api;
+  Future<void> Function(String uid)? _onAccountDeleted;
   AppUser? _current;
   final StreamController<AppUser?> _changes = StreamController<AppUser?>.broadcast();
 
   /// main() 에서 API 클라이언트를 연결한다. 테스트에선 연결하지 않아 항상 비로그인.
-  void configure(HaruchipApi api) {
+  void configure(HaruchipApi api, {Future<void> Function(String uid)? onAccountDeleted, void Function()? onSessionExpired}) {
     _api = api;
-    api.onSessionExpired = () => _set(null);
+    _onAccountDeleted = onAccountDeleted;
+    api.onSessionExpired = () {
+      final wasLoggedIn = isLoggedIn;
+      _set(null);
+      if (wasLoggedIn) onSessionExpired?.call();
+    };
   }
 
   HaruchipApi? get api => _api;
@@ -120,6 +127,11 @@ class AuthService {
     return _social('naver', {'accessToken': accessToken, ...?consent?.toJson()});
   }
 
+  Future<AuthResult> signInWithApple({SignupConsent? consent}) async {
+    final credential = await AppleAuthService.instance.obtainCredential();
+    return _social('apple', {...credential, ...?consent?.toJson()});
+  }
+
   /// 이메일 로그인/가입 (서버 API 는 준비돼 있음 — 로그인 화면에는 소셜 3종만 노출)
   Future<AuthResult> signInWithEmail(String email, String password) =>
       _authCall('/api/auth/login', {'email': email, 'password': password});
@@ -140,13 +152,13 @@ class AuthService {
       });
 
   Future<AuthResult> _social(String provider, Map<String, dynamic> body) =>
-      _authCall('/api/auth/social/$provider', body);
+      _authCall('/api/v1/auth/login/$provider', body);
 
   Future<AuthResult> _authCall(String path, Map<String, dynamic> body) async {
     final api = _requireApi();
     final res = await api.post<Map<String, dynamic>>(path, data: body, auth: false);
-    await api.tokens.save(access: res!['accessToken'] as String, refresh: res['refreshToken'] as String);
-    final user = AppUser.fromJson(Map<String, dynamic>.from(res['user'] as Map));
+    final user = AppUser.fromJson(Map<String, dynamic>.from(res!['user'] as Map));
+    await api.replaceSession(access: res['accessToken'] as String, refresh: res['refreshToken'] as String);
     _set(user);
     return AuthResult(user: user, isNewUser: res['isNewUser'] as bool? ?? false);
   }
@@ -154,34 +166,45 @@ class AuthService {
   /// 로그아웃 — 서버의 refresh 토큰 폐기 + 기기 토큰 삭제 + 소셜 SDK 세션 정리
   Future<void> signOut() async {
     final api = _api;
+    final provider = _current?.provider;
     if (api != null) {
       final refresh = await api.tokens.readRefresh();
       if (refresh != null) {
         try {
-          await api.post<void>('/api/auth/logout', data: {'refreshToken': refresh}, auth: false);
+          await api.post<void>('/api/v1/auth/logout', data: {'refreshToken': refresh}, auth: false);
         } catch (_) {
           // 오프라인이어도 기기에서는 로그아웃한다
         }
       }
-      await api.tokens.clear();
+      await api.clearSession();
     }
-    await _quietly(GoogleAuthService.instance.signOut);
-    await _quietly(KakaoAuthService.instance.signOut);
-    await _quietly(NaverAuthService.instance.signOut);
     _set(null);
+    await _signOutProvider(provider);
   }
 
-  /// 회원 탈퇴 — 서버에서 계정 비활성화 + 모든 기기 토큰 폐기. 실패하면 예외(로그아웃하지 않음).
+  /// 회원 탈퇴 — 서버 삭제 성공 후에만 토큰/해당 계정 로컬 캐시를 제거한다.
   Future<void> deleteAccount() async {
-    final api = _api;
-    if (api != null && _current != null) {
-      await api.delete<void>('/api/users/me');
-      await api.tokens.clear();
-    }
-    await _quietly(GoogleAuthService.instance.signOut);
-    await _quietly(KakaoAuthService.instance.signOut);
-    await _quietly(NaverAuthService.instance.signOut);
+    final api = _requireApi();
+    final uid = _current?.id;
+    final provider = _current?.provider;
+    if (uid == null) throw StateError('로그인이 필요합니다.');
+    await api.delete<void>('/api/v1/users/me');
+    await api.clearSession();
     _set(null);
+    await _onAccountDeleted?.call(uid);
+    await _signOutProvider(provider);
+  }
+
+  Future<void> _signOutProvider(String? provider) async {
+    // Apple SDK에는 별도 signOut 메서드가 없다. 서비스 토큰을 지우면 로그인 해제된다.
+    switch (provider) {
+      case 'google':
+        await _quietly(GoogleAuthService.instance.signOut);
+      case 'kakao':
+        await _quietly(KakaoAuthService.instance.signOut);
+      case 'naver':
+        await _quietly(NaverAuthService.instance.signOut);
+    }
   }
 
   HaruchipApi _requireApi() {
@@ -192,7 +215,7 @@ class AuthService {
 
   static Future<void> _quietly(Future<void> Function() f) async {
     try {
-      await f();
+      await f().timeout(const Duration(seconds: 5));
     } catch (_) {}
   }
 }

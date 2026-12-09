@@ -101,4 +101,11 @@ public class SharedSyncRoom extends BaseTimeEntity {
     public void leave(Long userId) {
         memberUserIds.remove(userId);
     }
+
+    /** 삭제되는 계정 ID를 공유방 소유·수정 기록에서 제거하고 남은 멤버의 접근권은 유지한다. */
+    public void removeDeletedUser(Long userId) {
+        leave(userId);
+        if (userId.equals(ownerId)) ownerId = memberUserIds.stream().min(Long::compareTo).orElse(null);
+        if (userId.equals(updatedBy)) updatedBy = null;
+    }
 }

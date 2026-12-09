@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/icons/haruchip_icon_viewer.dart';
@@ -181,14 +180,6 @@ class _ScheduleRoomDetailScreenState
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('🎉 $dateStr 날짜로 모임 일정이 확정되었습니다!')),
-    );
-  }
-
-  void _handleSend(BuildContext context, String provider, String toName, int amount) {
-    final label = provider == 'kakao' ? '카카오페이' : '토스';
-    Clipboard.setData(ClipboardData(text: '$toName $amount원'));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('💸 $label 송금 정보 복사 완료 — $toName에게 $amount원')),
     );
   }
 
@@ -2208,32 +2199,8 @@ class _ScheduleRoomDetailScreenState
           ],
 
           const SizedBox(height: 8),
-          // 송금 링크 복사 버튼
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => _handleSend(context, 'kakao', record.title, record.totalAmount),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Text('카카오페이 복사', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => _handleSend(context, 'toss', record.title, record.totalAmount),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Text('토스 복사', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                ),
-              ),
-            ],
-          ),
+          const Text('송금할 금액과 수취 계좌는 정산 계산 화면에서 확인해 주세요.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+
         ],
       ),
     );

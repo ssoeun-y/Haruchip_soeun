@@ -47,6 +47,7 @@ class SocialLoginIntegrationTest {
         when(registry.get(AuthProvider.GOOGLE)).thenReturn(google);
         when(registry.get(AuthProvider.KAKAO)).thenThrow(new BusinessException(ErrorCode.SOCIAL_TOKEN_INVALID));
         when(registry.get(AuthProvider.NAVER)).thenReturn(naver);
+        when(registry.get(AuthProvider.APPLE)).thenThrow(new BusinessException(ErrorCode.SOCIAL_PROVIDER_NOT_CONFIGURED));
     }
 
     @Test
@@ -57,7 +58,7 @@ class SocialLoginIntegrationTest {
         String body = om.writeValueAsString(Map.of("idToken", "dummy",
                 "serviceTermsAgreed", true, "privacyPolicyAgreed", true, "marketingAgreed", true));
 
-        JsonNode first = om.readTree(mvc.perform(post("/api/auth/social/google")
+        JsonNode first = om.readTree(mvc.perform(post("/api/v1/auth/login/google")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         JsonNode second = om.readTree(mvc.perform(post("/api/auth/social/GOOGLE")
@@ -85,11 +86,11 @@ class SocialLoginIntegrationTest {
     }
 
     @Test
-    @DisplayName("애플(제거됨)·미지원 provider 는 400(A007), 검증 실패는 401(A006)")
+    @DisplayName("Apple 설정 미완료는 503(A008), 미지원 provider는 400(A007), 인증 실패는 401(A006)")
     void unsupportedAndInvalid() throws Exception {
         String body = om.writeValueAsString(Map.of("accessToken", "x"));
         mvc.perform(post("/api/auth/social/apple").contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("A007"));
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("A008"));
         mvc.perform(post("/api/auth/social/facebook").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("A007"));
         mvc.perform(post("/api/auth/social/local").contentType(MediaType.APPLICATION_JSON).content(body))
