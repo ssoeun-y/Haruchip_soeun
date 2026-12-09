@@ -23,6 +23,8 @@ class AppColors {
   static const Color googleContainer = Color(0xFFFFFFFF);
   static const Color googleBorder = Color(0xFFDADCE0);
   static const Color googleLabel = Color(0xFF1F1F1F);
+  /// 구글 브랜드 파랑 — 캘린더 달력 아래 "구글 캘린더 연동" 칩의 켜짐 표시 (soyung.md §31)
+  static const Color googleBlue = Color(0xFF4285F4);
 
   // Base — 클린 화이트 & 럭셔리 실버-화이트(#F8F9FA) 통일 캔버스
   static const Color cleanWhiteBg = Color(0xFFFFFFFF);

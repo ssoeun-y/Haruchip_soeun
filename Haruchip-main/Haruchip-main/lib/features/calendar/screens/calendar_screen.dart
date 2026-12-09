@@ -11,6 +11,7 @@ import '../providers/calendar_display_settings_provider.dart';
 import '../providers/calendar_provider.dart';
 import '../widgets/calendar_category_filter_sheet.dart';
 import '../widgets/calendar_search_sheet.dart';
+import '../widgets/google_calendar_toggle_chip.dart';
 import '../widgets/month_grid.dart';
 
 /// 칩 캘린더 메인 화면 (미니멀 플랫 리스타일링 + 상단 아이콘화 + Zero-Scroll 뷰포트)
@@ -241,16 +242,25 @@ class CalendarScreen extends ConsumerWidget {
                                   const SizedBox(height: 8),
 
                                   // 하단 선택일 상세 섹션 (고정 스크롤 박스 제거 → 일정 수만큼 자연 확장)
-                                  Text(
-                                    '${selectedDate.year}년 ${selectedDate.month}월 ${selectedDate.day}일 (${_weekdayKo(selectedDate)})',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 15.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF111827),
-                                      letterSpacing: -0.3,
-                                    ),
+                                  // 달력 왼쪽 아래: 구글 캘린더 연동 토글 (설정과 같은 동작 — §31). 줄을 새로 만들지 않아 Zero-Scroll 유지
+                                  Row(
+                                    children: [
+                                      const GoogleCalendarToggleChip(showLabel: true),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          '${selectedDate.year}년 ${selectedDate.month}월 ${selectedDate.day}일 (${_weekdayKo(selectedDate)})',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF111827),
+                                            letterSpacing: -0.3,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   if (!ultraCompact) ...[
                                     const SizedBox(height: 6),
