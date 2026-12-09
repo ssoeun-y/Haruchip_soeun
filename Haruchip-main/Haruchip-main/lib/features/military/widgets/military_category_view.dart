@@ -1082,284 +1082,324 @@ class _MilitaryCategoryViewState extends ConsumerState<MilitaryCategoryView> {
 Future<void> showMilitaryProfileEditSheet(
   BuildContext context,
   WidgetRef ref,
-) async {
-  final current = ref.read(militaryServiceProvider);
-  final nameCtrl = TextEditingController(text: current.soldierName);
-  final shortenedCtrl = TextEditingController(
-    text: current.shortenedDays > 0 ? '${current.shortenedDays}' : '',
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => const _MilitaryProfileEditSheet(),
   );
-  MilitaryBranch branch = current.branch;
-  DateTime enlistDate = current.enlistDate;
-  DateTime dischargeDate = current.dischargeDate;
+}
+
+/// 컨트롤러·포커스 노드는 시트 위젯의 생명주기(initState/dispose)에 묶는다.
+/// 시트를 띄운 함수에서 await 뒤에 dispose하면, 닫히는 애니메이션 중 재빌드에서
+/// "A TextEditingController was used after being disposed"가 난다.
+class _MilitaryProfileEditSheet extends ConsumerStatefulWidget {
+  const _MilitaryProfileEditSheet();
+
+  @override
+  ConsumerState<_MilitaryProfileEditSheet> createState() =>
+      _MilitaryProfileEditSheetState();
+}
+
+class _MilitaryProfileEditSheetState
+    extends ConsumerState<_MilitaryProfileEditSheet> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _shortenedCtrl;
+  late final FocusNode _nameFocus;
+  late final FocusNode _shortenedFocus;
+  late MilitaryBranch branch;
+  late DateTime enlistDate;
+  late DateTime dischargeDate;
+
+  @override
+  void initState() {
+    super.initState();
+    final current = ref.read(militaryServiceProvider);
+    _nameCtrl = TextEditingController(text: current.soldierName);
+    _shortenedCtrl = TextEditingController(
+      text: current.shortenedDays > 0 ? '${current.shortenedDays}' : '',
+    );
+    _nameFocus = FocusNode();
+    _shortenedFocus = FocusNode();
+    branch = current.branch;
+    enlistDate = current.enlistDate;
+    dischargeDate = current.dischargeDate;
+  }
+
+  @override
+  void dispose() {
+    // 포커스 노드를 먼저 정리한 뒤 컨트롤러를 dispose한다.
+    _nameFocus.dispose();
+    _shortenedFocus.dispose();
+    _nameCtrl.dispose();
+    _shortenedCtrl.dispose();
+    super.dispose();
+  }
 
   String fmt(DateTime d) =>
       '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
 
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (ctx) => StatefulBuilder(
-      builder: (context, setModalState) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-          ),
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE5E7EB),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE5E7EB),
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    '복무 정보 설정',
-                    style: TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.protoHeading,
-                    ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  '복무 정보 설정',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.protoHeading,
                   ),
-                  const SizedBox(height: 14),
+                ),
+                const SizedBox(height: 14),
 
-                  // 닉네임
-                  const Text('군인 닉네임',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: InputDecoration(
-                      hintText: '예: 용이, 우리 군인',
-                      filled: true,
-                      fillColor: const Color(0xFFF8F9FA),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
+                // 닉네임
+                const Text('군인 닉네임',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _nameCtrl,
+                  focusNode: _nameFocus,
+                  decoration: InputDecoration(
+                    hintText: '예: 용이, 우리 군인',
+                    filled: true,
+                    fillColor: const Color(0xFFF8F9FA),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                ),
+                const SizedBox(height: 12),
 
-                  // 군종 선택 (육군 18 / 해병 18 / 해군 20 / 공군 21 / 사회복무요원 21)
-                  const Text('군종 선택',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final b in MilitaryBranch.values)
-                        ChoiceChip(
-                          label: Text(
-                            '${b.labelKo} (${totalServiceMonths[b]}개월)',
-                          ),
-                          selected: branch == b,
-                          showCheckmark: false,
-                          backgroundColor: const Color(0xFFF8F9FA),
-                          selectedColor: AppColors.chipYellowBg,
-                          side: BorderSide.none,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          labelStyle: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: branch == b
-                                ? AppColors.chipYellowText
-                                : const Color(0xFF4B5563),
-                          ),
-                          onSelected: (_) {
-                            setModalState(() {
-                              branch = b;
-                              dischargeDate = defaultDischargeDate(enlistDate, b);
-                            });
-                          },
+                // 군종 선택 (육군 18 / 해병 18 / 해군 20 / 공군 21 / 사회복무요원 21)
+                const Text('군종 선택',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final b in MilitaryBranch.values)
+                      ChoiceChip(
+                        label: Text(
+                          '${b.labelKo} (${totalServiceMonths[b]}개월)',
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // 입대일 / 전역일
-                  Row(
-                    children: [
-                      Expanded(
-                        child: InkWell(
-                          onTap: () async {
-                            final picked = await showHaruDatePicker(
-                              context,
-                              initialDate: enlistDate,
-                              firstDate: DateTime(2015),
-                              lastDate: DateTime(2035),
-                              title: '입대일 선택',
-                            );
-                            if (picked != null) {
-                              setModalState(() {
-                                enlistDate = picked;
-                                dischargeDate =
-                                    defaultDischargeDate(picked, branch);
-                              });
-                            }
-                          },
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8F9FA),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('입대일',
-                                    style: TextStyle(
-                                        fontSize: 10.5,
-                                        color: Color(0xFF9CA3AF))),
-                                const SizedBox(height: 2),
-                                Text(
-                                  fmt(enlistDate),
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        selected: branch == b,
+                        showCheckmark: false,
+                        backgroundColor: const Color(0xFFF8F9FA),
+                        selectedColor: AppColors.chipYellowBg,
+                        side: BorderSide.none,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: InkWell(
-                          onTap: () async {
-                            final picked = await showHaruDatePicker(
-                              context,
-                              initialDate: dischargeDate,
-                              firstDate: enlistDate,
-                              lastDate: DateTime(2040),
-                              title: '전역일 선택',
-                            );
-                            if (picked != null) {
-                              setModalState(() => dischargeDate = picked);
-                            }
-                          },
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8F9FA),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('전역일',
-                                    style: TextStyle(
-                                        fontSize: 10.5,
-                                        color: Color(0xFF9CA3AF))),
-                                const SizedBox(height: 2),
-                                Text(
-                                  fmt(dischargeDate),
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        labelStyle: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: branch == b
+                              ? AppColors.chipYellowText
+                              : const Color(0xFF4B5563),
                         ),
+                        onSelected: (_) {
+                          setState(() {
+                            branch = b;
+                            dischargeDate = defaultDischargeDate(enlistDate, b);
+                          });
+                        },
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
+                  ],
+                ),
+                const SizedBox(height: 12),
 
-                  // 단축일수
-                  const Text('단축일수 (선택, 일 단위)',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: shortenedCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      hintText: '예: 0',
-                      suffixText: '일',
-                      filled: true,
-                      fillColor: const Color(0xFFF8F9FA),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.chipYellowBg,
-                      foregroundColor: AppColors.chipYellowText,
-                      elevation: 0,
-                      minimumSize: const Size(double.infinity, 46),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    onPressed: () {
-                      final shortened =
-                          int.tryParse(shortenedCtrl.text.trim()) ?? 0;
-                      ref.read(militaryServiceProvider.notifier).setService(
-                            enlistDate: enlistDate,
-                            dischargeDate: dischargeDate,
-                            branch: branch,
-                            soldierName: nameCtrl.text.trim().isEmpty
-                                ? '우리 군인'
-                                : nameCtrl.text.trim(),
-                            shortenedDays: shortened.clamp(0, 365),
+                // 입대일 / 전역일
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: () async {
+                          final picked = await showHaruDatePicker(
+                            context,
+                            initialDate: enlistDate,
+                            firstDate: DateTime(2015),
+                            lastDate: DateTime(2035),
+                            title: '입대일 선택',
                           );
-                      Navigator.pop(ctx);
-                    },
-                    child: const Text(
-                      '저장 완료',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                          if (!mounted || picked == null) return;
+                          setState(() {
+                            enlistDate = picked;
+                            dischargeDate =
+                                defaultDischargeDate(picked, branch);
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8F9FA),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('입대일',
+                                  style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: Color(0xFF9CA3AF))),
+                              const SizedBox(height: 2),
+                              Text(
+                                fmt(enlistDate),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () async {
+                          final picked = await showHaruDatePicker(
+                            context,
+                            initialDate: dischargeDate,
+                            firstDate: enlistDate,
+                            lastDate: DateTime(2040),
+                            title: '전역일 선택',
+                          );
+                          if (!mounted || picked == null) return;
+                          setState(() => dischargeDate = picked);
+                        },
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8F9FA),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('전역일',
+                                  style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: Color(0xFF9CA3AF))),
+                              const SizedBox(height: 2),
+                              Text(
+                                fmt(dischargeDate),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // 단축일수
+                const Text('단축일수 (선택, 일 단위)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _shortenedCtrl,
+                  focusNode: _shortenedFocus,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    hintText: '예: 0',
+                    suffixText: '일',
+                    filled: true,
+                    fillColor: const Color(0xFFF8F9FA),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
                     ),
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 16),
+
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.chipYellowBg,
+                    foregroundColor: AppColors.chipYellowText,
+                    elevation: 0,
+                    minimumSize: const Size(double.infinity, 46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () {
+                    if (!mounted) return;
+                    final shortened =
+                        int.tryParse(_shortenedCtrl.text.trim()) ?? 0;
+                    final name = _nameCtrl.text.trim();
+                    ref.read(militaryServiceProvider.notifier).setService(
+                          enlistDate: enlistDate,
+                          dischargeDate: dischargeDate,
+                          branch: branch,
+                          soldierName: name.isEmpty ? '우리 군인' : name,
+                          shortenedDays: shortened.clamp(0, 365),
+                        );
+                    FocusScope.of(context).unfocus();
+                    Navigator.pop(context);
+                  },
+                  child: const Text(
+                    '저장 완료',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ),
-    ),
-  );
-  nameCtrl.dispose();
-  shortenedCtrl.dispose();
+    );
+  }
 }
 
 /// 휴가 · 외박 · 외출 · 직접입력 등록/수정 바텀시트
@@ -1367,572 +1407,637 @@ Future<void> showMilitaryLeaveModal(
   BuildContext context,
   WidgetRef ref, {
   MilitaryLeaveRecord? existing,
-}) async {
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-
-  MilitaryLeaveType selectedType =
-      existing?.type ?? MilitaryLeaveType.regular;
-  final titleCtrl = TextEditingController(
-    text: existing?.title ?? selectedType.labelKo,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _MilitaryLeaveSheet(existing: existing),
   );
-  DateTime startDate = existing?.startDate ?? today;
-  DateTime endDate = existing?.endDate ?? today;
+}
+
+/// 제목 컨트롤러·포커스 노드는 시트 위젯의 생명주기(initState/dispose)에 묶는다
+/// (닫히는 애니메이션 중 재빌드에서 dispose된 컨트롤러를 쓰지 않도록).
+class _MilitaryLeaveSheet extends ConsumerStatefulWidget {
+  const _MilitaryLeaveSheet({this.existing});
+
+  final MilitaryLeaveRecord? existing;
+
+  @override
+  ConsumerState<_MilitaryLeaveSheet> createState() => _MilitaryLeaveSheetState();
+}
+
+class _MilitaryLeaveSheetState extends ConsumerState<_MilitaryLeaveSheet> {
+  late final TextEditingController _titleCtrl;
+  late final FocusNode _titleFocus;
+  late MilitaryLeaveType selectedType;
+  late DateTime startDate;
+  late DateTime endDate;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    selectedType = existing?.type ?? MilitaryLeaveType.regular;
+    _titleCtrl = TextEditingController(
+      text: existing?.title ?? selectedType.labelKo,
+    );
+    _titleFocus = FocusNode();
+    startDate = existing?.startDate ?? today;
+    endDate = existing?.endDate ?? today;
+  }
+
+  @override
+  void dispose() {
+    // 포커스 노드를 먼저 정리한 뒤 컨트롤러를 dispose한다.
+    _titleFocus.dispose();
+    _titleCtrl.dispose();
+    super.dispose();
+  }
 
   String fmt(DateTime d) =>
       '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
 
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (ctx) => StatefulBuilder(
-      builder: (context, setModalState) {
-        final days = (DateTime(endDate.year, endDate.month, endDate.day)
-                    .difference(
-                        DateTime(startDate.year, startDate.month, startDate.day))
-                    .inDays +
-                1)
-            .clamp(1, 365);
+  @override
+  Widget build(BuildContext context) {
+    final existing = widget.existing;
+    final days = (DateTime(endDate.year, endDate.month, endDate.day)
+                .difference(
+                    DateTime(startDate.year, startDate.month, startDate.day))
+                .inDays +
+            1)
+        .clamp(1, 365);
 
-        return Padding(
-          padding:
-              EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-          child: Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-            ),
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE5E7EB),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE5E7EB),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+                    Text(
+                      existing != null ? '출타 일정 수정' : '출타 일정 등록',
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.protoHeading,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          existing != null ? '출타 일정 수정' : '출타 일정 등록',
-                          style: const TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.protoHeading,
+                    if (existing != null)
+                      TextButton(
+                        onPressed: () {
+                          ref
+                              .read(militaryServiceProvider.notifier)
+                              .deleteLeave(existing.id);
+                          Navigator.pop(context);
+                        },
+                        child: const Text(
+                          '삭제',
+                          style: TextStyle(
+                            color: Color(0xFFEF4444),
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        if (existing != null)
-                          TextButton(
-                            onPressed: () {
-                              ref
-                                  .read(militaryServiceProvider.notifier)
-                                  .deleteLeave(existing.id);
-                              Navigator.pop(ctx);
-                            },
-                            child: const Text(
-                              '삭제',
-                              style: TextStyle(
-                                color: Color(0xFFEF4444),
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
 
-                    // 출타 4대 분류 + 직접입력 칩
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final type in MilitaryLeaveType.values)
-                          ChoiceChip(
-                            label: Text(
-                              type == MilitaryLeaveType.custom
-                                  ? '+ 직접입력'
-                                  : type.labelKo,
-                            ),
-                            selected: selectedType == type,
-                            showCheckmark: false,
-                            backgroundColor: const Color(0xFFF8F9FA),
-                            selectedColor: AppColors.chipYellowBg,
-                            side: BorderSide.none,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            labelStyle: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: selectedType == type
-                                  ? AppColors.chipYellowText
-                                  : const Color(0xFF4B5563),
-                            ),
-                            onSelected: (_) {
-                              setModalState(() {
-                                selectedType = type;
-                                if (type != MilitaryLeaveType.custom) {
-                                  titleCtrl.text = type.labelKo;
-                                } else {
-                                  titleCtrl.clear();
-                                }
-                                if (type == MilitaryLeaveType.outing) {
-                                  endDate = startDate;
-                                }
-                              });
-                            },
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 일정 제목 (직접입력 또는 커스텀 명칭)
-                    TextField(
-                      controller: titleCtrl,
-                      decoration: InputDecoration(
-                        hintText: '예: 신병 위로휴가, 면회',
-                        filled: true,
-                        fillColor: const Color(0xFFF8F9FA),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
+                // 출타 4대 분류 + 직접입력 칩
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final type in MilitaryLeaveType.values)
+                      ChoiceChip(
+                        label: Text(
+                          type == MilitaryLeaveType.custom
+                              ? '+ 직접입력'
+                              : type.labelKo,
                         ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 시작일 ~ 종료일 + 자동 계산 일수
-                    Row(
-                      children: [
-                        Expanded(
-                          child: InkWell(
-                            onTap: () async {
-                              final picked = await showHaruDatePicker(
-                                context,
-                                initialDate: startDate,
-                                firstDate: DateTime(2015),
-                                lastDate: DateTime(2040),
-                                title: '시작일 선택',
-                              );
-                              if (picked != null) {
-                                setModalState(() {
-                                  startDate = picked;
-                                  if (selectedType == MilitaryLeaveType.outing ||
-                                      endDate.isBefore(picked)) {
-                                    endDate = picked;
-                                  }
-                                });
-                              }
-                            },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8F9FA),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('시작일',
-                                      style: TextStyle(
-                                          fontSize: 10.5,
-                                          color: Color(0xFF9CA3AF))),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    fmt(startDate),
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 6),
-                          child: Text('~',
-                              style: TextStyle(fontWeight: FontWeight.bold)),
-                        ),
-                        Expanded(
-                          child: InkWell(
-                            onTap: () async {
-                              final picked = await showHaruDatePicker(
-                                context,
-                                initialDate: endDate,
-                                firstDate: startDate,
-                                lastDate: DateTime(2040),
-                                title: '종료일 선택',
-                              );
-                              if (picked != null) {
-                                setModalState(() => endDate = picked);
-                              }
-                            },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8F9FA),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('종료일',
-                                      style: TextStyle(
-                                          fontSize: 10.5,
-                                          color: Color(0xFF9CA3AF))),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    fmt(endDate),
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE8F5E9),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        days == 1
-                            ? '당일 일정 · 1일 사용 (칩 캘린더 자동 연동)'
-                            : '${days - 1}박 $days일 · 총 $days일 사용 (칩 캘린더 연속 바 자동 연동)',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF2E6B3E),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    ElevatedButton(
-                      key: const Key('military_leave_submit_button'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.chipYellowBg,
-                        foregroundColor: AppColors.chipYellowText,
-                        elevation: 0,
-                        minimumSize: const Size(double.infinity, 46),
+                        selected: selectedType == type,
+                        showCheckmark: false,
+                        backgroundColor: const Color(0xFFF8F9FA),
+                        selectedColor: AppColors.chipYellowBg,
+                        side: BorderSide.none,
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        labelStyle: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: selectedType == type
+                              ? AppColors.chipYellowText
+                              : const Color(0xFF4B5563),
+                        ),
+                        onSelected: (_) {
+                          setState(() {
+                            selectedType = type;
+                            if (type != MilitaryLeaveType.custom) {
+                              _titleCtrl.text = type.labelKo;
+                            } else {
+                              _titleCtrl.clear();
+                            }
+                            if (type == MilitaryLeaveType.outing) {
+                              endDate = startDate;
+                            }
+                          });
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // 일정 제목 (직접입력 또는 커스텀 명칭)
+                TextField(
+                  controller: _titleCtrl,
+                  focusNode: _titleFocus,
+                  decoration: InputDecoration(
+                    hintText: '예: 신병 위로휴가, 면회',
+                    filled: true,
+                    fillColor: const Color(0xFFF8F9FA),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // 시작일 ~ 종료일 + 자동 계산 일수
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: () async {
+                          final picked = await showHaruDatePicker(
+                            context,
+                            initialDate: startDate,
+                            firstDate: DateTime(2015),
+                            lastDate: DateTime(2040),
+                            title: '시작일 선택',
+                          );
+                          if (!mounted || picked == null) return;
+                          setState(() {
+                            startDate = picked;
+                            if (selectedType == MilitaryLeaveType.outing ||
+                                endDate.isBefore(picked)) {
+                              endDate = picked;
+                            }
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8F9FA),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('시작일',
+                                  style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: Color(0xFF9CA3AF))),
+                              const SizedBox(height: 2),
+                              Text(
+                                fmt(startDate),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      onPressed: () {
-                        final title = titleCtrl.text.trim().isEmpty
-                            ? selectedType.labelKo
-                            : titleCtrl.text.trim();
-                        final record = MilitaryLeaveRecord(
-                          id: existing?.id ??
-                              'lv_${DateTime.now().microsecondsSinceEpoch}',
-                          type: selectedType,
-                          title: title,
-                          startDate: startDate,
-                          endDate: endDate.isBefore(startDate)
-                              ? startDate
-                              : endDate,
-                        );
-                        final notifier =
-                            ref.read(militaryServiceProvider.notifier);
-                        if (existing != null) {
-                          notifier.updateLeave(record);
-                        } else {
-                          notifier.addLeave(record);
-                        }
-                        Navigator.pop(ctx);
-                      },
-                      child: Text(
-                        existing != null ? '수정 완료' : '등록 완료',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6),
+                      child: Text('~',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () async {
+                          final picked = await showHaruDatePicker(
+                            context,
+                            initialDate: endDate,
+                            firstDate: startDate,
+                            lastDate: DateTime(2040),
+                            title: '종료일 선택',
+                          );
+                          if (!mounted || picked == null) return;
+                          setState(() => endDate = picked);
+                        },
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8F9FA),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('종료일',
+                                  style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: Color(0xFF9CA3AF))),
+                              const SizedBox(height: 2),
+                              Text(
+                                fmt(endDate),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8F5E9),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    days == 1
+                        ? '당일 일정 · 1일 사용 (칩 캘린더 자동 연동)'
+                        : '${days - 1}박 $days일 · 총 $days일 사용 (칩 캘린더 연속 바 자동 연동)',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF2E6B3E),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                ElevatedButton(
+                  key: const Key('military_leave_submit_button'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.chipYellowBg,
+                    foregroundColor: AppColors.chipYellowText,
+                    elevation: 0,
+                    minimumSize: const Size(double.infinity, 46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () {
+                    if (!mounted) return;
+                    final typed = _titleCtrl.text.trim();
+                    final title = typed.isEmpty ? selectedType.labelKo : typed;
+                    final record = MilitaryLeaveRecord(
+                      id: existing?.id ??
+                          'lv_${DateTime.now().microsecondsSinceEpoch}',
+                      type: selectedType,
+                      title: title,
+                      startDate: startDate,
+                      endDate: endDate.isBefore(startDate)
+                          ? startDate
+                          : endDate,
+                    );
+                    final notifier =
+                        ref.read(militaryServiceProvider.notifier);
+                    if (existing != null) {
+                      notifier.updateLeave(record);
+                    } else {
+                      notifier.addLeave(record);
+                    }
+                    FocusScope.of(context).unfocus();
+                    Navigator.pop(context);
+                  },
+                  child: Text(
+                    existing != null ? '수정 완료' : '등록 완료',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        );
-      },
-    ),
-  );
-  titleCtrl.dispose();
+        ),
+      ),
+    );
+  }
 }
 
 /// 곰신-군인 실시간 공유 초대 바텀시트
 Future<void> showMilitaryGomshinShareModal(
   BuildContext context,
   WidgetRef ref,
-) async {
-  final myCode = ref.read(militaryServiceProvider.notifier).ensureShareCode();
-  final codeCtrl = TextEditingController();
-
-  await showModalBottomSheet<void>(
+) {
+  return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => Consumer(
-      builder: (context, ref, _) {
-        final service = ref.watch(militaryServiceProvider);
-        final isConnected = service.connectedPartnerCode != null &&
-            service.connectedPartnerCode!.isNotEmpty;
+    builder: (_) => const _MilitaryGomshinShareSheet(),
+  );
+}
 
-        return Padding(
-          padding:
-              EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-          child: Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-            ),
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE5E7EB),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    '곰신 · 군인 실시간 공유',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.protoHeading,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    '초대 코드를 연결하면 복무율, 진급일, 휴가 일정이 양방향으로 실시간 동기화됩니다.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
-                  ),
-                  const SizedBox(height: 14),
+/// 코드 입력 컨트롤러·포커스 노드는 시트 위젯의 생명주기(initState/dispose)에 묶는다
+/// (닫히는 애니메이션 중 재빌드에서 dispose된 컨트롤러를 쓰지 않도록).
+class _MilitaryGomshinShareSheet extends ConsumerStatefulWidget {
+  const _MilitaryGomshinShareSheet();
 
-                  // 내 난수 초대 코드 박스
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF6FBF7),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                '내 초대 코드',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF6B7280),
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                myCode,
-                                key: const Key('military_my_invite_code'),
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 1.0,
-                                  color: Color(0xFF2E6B3E),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.chipYellowBg,
-                            foregroundColor: AppColors.chipYellowText,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: myCode));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('초대 코드가 복사되었습니다.'),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          },
-                          child: const Text(
-                            '복사',
-                            style: TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
+  @override
+  ConsumerState<_MilitaryGomshinShareSheet> createState() =>
+      _MilitaryGomshinShareSheetState();
+}
 
-                  if (isConnected) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE8F5E9),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
+class _MilitaryGomshinShareSheetState
+    extends ConsumerState<_MilitaryGomshinShareSheet> {
+  late final String _myCode;
+  late final TextEditingController _codeCtrl;
+  late final FocusNode _codeFocus;
+
+  @override
+  void initState() {
+    super.initState();
+    _myCode = ref.read(militaryServiceProvider.notifier).ensureShareCode();
+    _codeCtrl = TextEditingController();
+    _codeFocus = FocusNode();
+  }
+
+  @override
+  void dispose() {
+    // 포커스 노드를 먼저 정리한 뒤 컨트롤러를 dispose한다.
+    _codeFocus.dispose();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final service = ref.watch(militaryServiceProvider);
+    final isConnected = service.connectedPartnerCode != null &&
+        service.connectedPartnerCode!.isNotEmpty;
+
+    return Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE5E7EB),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                '곰신 · 군인 실시간 공유',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.protoHeading,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                '초대 코드를 연결하면 복무율, 진급일, 휴가 일정이 양방향으로 실시간 동기화됩니다.',
+                style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
+              ),
+              const SizedBox(height: 14),
+
+              // 내 난수 초대 코드 박스
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF6FBF7),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(
-                            Icons.sync_rounded,
-                            size: 18,
-                            color: Color(0xFF2E6B3E),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '실시간 연동 중 (${service.connectedPartnerCode})',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF2E6B3E),
-                              ),
+                          const Text(
+                            '내 초대 코드',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF6B7280),
                             ),
                           ),
-                          TextButton(
-                            onPressed: () {
-                              ref
-                                  .read(militaryServiceProvider.notifier)
-                                  .disconnectPartnerRoom();
-                            },
-                            child: const Text(
-                              '해제',
-                              style: TextStyle(
-                                color: Color(0xFFEF4444),
-                                fontWeight: FontWeight.w700,
-                              ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _myCode,
+                            key: const Key('military_my_invite_code'),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.0,
+                              color: Color(0xFF2E6B3E),
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ] else ...[
-                    TextField(
-                      controller: codeCtrl,
-                      textCapitalization: TextCapitalization.characters,
-                      decoration: InputDecoration(
-                        hintText: '상대방 초대 코드 입력 (예: MIL-XXXX-XXXX)',
-                        filled: true,
-                        fillColor: const Color(0xFFF8F9FA),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 11,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
                     ElevatedButton(
-                      key: const Key('military_connect_partner_button'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.chipYellowBg,
                         foregroundColor: AppColors.chipYellowText,
                         elevation: 0,
-                        minimumSize: const Size(double.infinity, 46),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      onPressed: () async {
-                        final input = codeCtrl.text.trim();
-                        if (input.isEmpty) return;
-                        await ref
-                            .read(militaryServiceProvider.notifier)
-                            .connectPartnerRoom(input);
-                        if (ctx.mounted) {
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('곰신 · 군인 실시간 동기화가 연결되었습니다.'),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        }
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: _myCode));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('초대 코드가 복사되었습니다.'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
                       },
                       child: const Text(
-                        '실시간 공유 연결하기',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
+                        '복사',
+                        style: TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
+              const SizedBox(height: 14),
+
+              if (isConnected) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8F5E9),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.sync_rounded,
+                        size: 18,
+                        color: Color(0xFF2E6B3E),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '실시간 연동 중 (${service.connectedPartnerCode})',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF2E6B3E),
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          ref
+                              .read(militaryServiceProvider.notifier)
+                              .disconnectPartnerRoom();
+                        },
+                        child: const Text(
+                          '해제',
+                          style: TextStyle(
+                            color: Color(0xFFEF4444),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else ...[
+                TextField(
+                  controller: _codeCtrl,
+                  focusNode: _codeFocus,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: InputDecoration(
+                    hintText: '상대방 초대 코드 입력 (예: MIL-XXXX-XXXX)',
+                    filled: true,
+                    fillColor: const Color(0xFFF8F9FA),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton(
+                  key: const Key('military_connect_partner_button'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.chipYellowBg,
+                    foregroundColor: AppColors.chipYellowText,
+                    elevation: 0,
+                    minimumSize: const Size(double.infinity, 46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () async {
+                    final input = _codeCtrl.text.trim();
+                    if (input.isEmpty) return;
+                    await ref
+                        .read(militaryServiceProvider.notifier)
+                        .connectPartnerRoom(input);
+                    // await 사이에 시트가 닫혔으면 컨트롤러·context를 더 쓰지 않는다.
+                    if (!context.mounted) return;
+                    final messenger = ScaffoldMessenger.of(context);
+                    FocusScope.of(context).unfocus();
+                    Navigator.pop(context);
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text('곰신 · 군인 실시간 동기화가 연결되었습니다.'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  child: const Text(
+                    '실시간 공유 연결하기',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-        );
-      },
-    ),
-  );
-  codeCtrl.dispose();
+        ),
+      ),
+    );
+  }
 }
 
 /// 군대 카테고리 상단 앱바 [+] 터치 시: [출타 등록] vs [일반 D-Day 등록] 선택 시트
