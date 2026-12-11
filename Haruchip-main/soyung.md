@@ -1124,3 +1124,184 @@ TASK.md §1 형식. 분류: **[구현됨] [부분구현] [미구현] [버그]**.
 - **→ 결정 (2026-12-02, 소은 "이렇게 해서 push"): 업그레이드 반영.** Gradle 8.14.3 / AGP 8.11.1 / Kotlin 2.2.20 커밋 (`gradle-wrapper.properties`, `settings.gradle` 두 파일만, `gradle.properties` 변경 없음). Java 21로 `./gradlew assembleDebug` 다시 통과 확인.
   - **김소영에게 알릴 것**: Android 빌드 설정이 바뀌었다. 처음 빌드 때 Gradle 8.14.3을 새로 내려받는다.
   - Gradle 8.14는 **Java 25에서 못 돈다.** `flutter build apk`가 Android Studio 내장 Java 25를 쓰면 실패하므로, 각 PC에서 `flutter config --jdk-dir=<Java 21 경로>`를 한 번 실행해야 한다 (전역 설정이라 Claude는 실행하지 않음). 이 PC의 Java 21: `C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot`.
+
+## 27. GitHub 최신 merge + Android 빌드 설정 정리 + 군대 시트 에러 수정 (2026-12-08)
+
+### 27-1. GitHub 최신(origin/main) merge
+
+- 원본 저장소 main의 최신 커밋 `ff83d1c`("버전 수정 후 안드로이드 스튜디오 작동까지 할 수 있음")를 feature 브랜치에 merge했다 (merge 커밋 `9ee1ee8`). 우리 커밋 `10be291`, `7d8c1dc`는 그대로 유지.
+- 충돌 4개 파일(`android/app/build.gradle`, `android/settings.gradle`, `macos/Flutter/GeneratedPluginRegistrant.swift`, `pubspec.lock`)은 소은 결정에 따라 **GitHub 쪽 버전**으로 해결.
+- 유지한 빌드 버전(GitHub 쪽에서 맞춘 것): compileSdk 36 / AGP 8.9.1 / Kotlin 2.2.20 / Gradle 8.11.1 / `gradle.properties` 설정 / `permission_handler: 11.3.1`.
+
+### 27-2. merge 후 우리 코드와 안 맞던 부분 수정 (커밋 `d75a69f`)
+
+GitHub 쪽 `build.gradle`이 Firebase 시절 설정이라 백엔드 전환 코드와 안 맞았다. 버전은 건드리지 않고 아래만 고쳤다.
+
+| 문제 | 수정 |
+|---|---|
+| 패키지 이름이 `com.example.haruchip` → Kotlin 파일(`com/haruchip/app/MainActivity.kt` 등)과 불일치, 실행 시 크래시 위험 | `namespace`·`applicationId`를 `com.haruchip.app`으로 (김소영 확인: app으로) |
+| Firebase 플러그인(`com.google.gms.google-services`) 적용, 그런데 `google-services.json` 없음·앱 코드에 Firebase import 없음 → 빌드 실패 | `android/app/build.gradle`에서 플러그인 한 줄 제거 (`settings.gradle`의 `apply false` 선언은 그대로) |
+| `AndroidManifest.xml`의 `${kakaoNativeAppKey}`, `${naverClientId}` 등을 채우는 코드가 빠짐 → 매니페스트 병합 실패 | `social.properties`/환경변수에서 읽는 `manifestPlaceholders` 복구 |
+| `pubspec.lock`이 Firebase 기준(dio·flutter_secure_storage 없음) | `flutter pub get`으로 다시 생성, `GeneratedPluginRegistrant.swift`도 갱신 |
+
+- 같은 커밋에 Flutter가 자동으로 바꾼 iOS 파일(UIScene 방식 전환: `AppDelegate.swift`, `Info.plist`, `project.pbxproj`, `Podfile.lock`, `Runner.xcscheme`, `swiftpm/Package.resolved`)도 포함. 실제 키 값은 없고 `$(NAVER_CLIENT_ID)` 같은 변수 참조만 있다.
+- 푸시: `ssoeun-y/Haruchip_soeun`의 `feature/haruchip-backend-auth-20261202`.
+
+### 27-3. "복무 정보 설정" 등 군대 바텀시트 에러 수정
+
+- 증상: `A TextEditingController was used after being disposed`.
+- 원인: `lib/features/military/widgets/military_category_view.dart`의 시트 함수들이 `await showModalBottomSheet(...)` 직후 컨트롤러를 dispose했다. 시트는 닫히는 애니메이션 동안 다시 그려지므로, 그때 이미 dispose된 컨트롤러를 쓰게 된다.
+- 같은 구조의 시트 3개를 모두 고쳤다. 시트 내용을 별도 `ConsumerStatefulWidget`으로 빼서 컨트롤러·FocusNode를 `initState()`에서 만들고, `dispose()`에서 FocusNode를 먼저 정리한 뒤 컨트롤러를 dispose한다.
+
+| 시트 | 새 위젯 | 추가한 `mounted` 확인 |
+|---|---|---|
+| 복무 정보 설정 (`showMilitaryProfileEditSheet`) — 닉네임·단축일수 | `_MilitaryProfileEditSheet` | 입대일·전역일 선택 후, 저장 버튼 |
+| 출타 일정 등록/수정 (`showMilitaryLeaveModal`) — 제목 | `_MilitaryLeaveSheet` | 시작일·종료일 선택 후, 등록 버튼 |
+| 곰신·군인 실시간 공유 (`showMilitaryGomshinShareModal`) — 초대 코드 | `_MilitaryGomshinShareSheet` | 서버 연결(`connectPartnerRoom`) 응답 후 |
+
+- 화면 모양·동작·함수 이름(호출하는 쪽)은 그대로. diff가 큰 건 시트 내용을 위젯 안으로 옮기면서 들여쓰기가 바뀌어서다.
+
+### 27-4. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| `flutter analyze lib/features/military` | 오류·경고 0 (기존 material.dart deprecated 안내만) |
+| `test/responsive/modal_sweep_test.dart` | 군대 시트 3개 문제 0건. 테스트 자체는 **기존** 공용 날짜 피커(`common_date_time_picker.dart:1024`) 넘침 3건(320/344/360+큰 글씨)으로 실패 — 이번 수정과 무관, 안 고침 |
+| Android 빌드 | **이 Mac(Flutter 3.50.1)에서 확인 불가.** Flutter 3.50.1은 Gradle 9.3.1 이상을 요구하고, 검사를 건너뛰어도 AGP 8.9.1과 API가 안 맞아 실패. 버전은 팀이 맞춘 대로 유지하기로 해서 손대지 않음 → 김소영 PC(에뮬레이터 실행 확인됨)와 같은 Flutter 버전에서 확인 필요 |
+| 실제 앱에서 시트 열고 닫기 | 미확인 |
+
+### 27-5. 커밋하지 않은 것 / 남은 일
+
+- **로그인 우회(테스트용, 로컬 전용·커밋 금지)**: `splash_screen.dart`, `app_permission_screen.dart`의 로그인 이동을 주석 처리(`TODO(임시 로그인 우회)`로 검색). `lib/main.dart`의 `SKIP_LOGIN`(디버그 + `--dart-define=SKIP_LOGIN=true`일 때만 통과)도 미커밋. 끝나면 되돌릴 것.
+- `.bak` 파일 3개, 루트 `.vscode/`, 빌드 때마다 바뀌는 `android/build/reports/problems/problems-report.html`은 미포함.
+- **⚠️ 원본 저장소 main에 비밀값이 커밋돼 있음**: `ff83d1c`에 `Haruchip-main/Haruchip-main/.env`(DB 비밀번호, JWT 시크릿, 구글/카카오 ID)와 `android/social.properties`가 들어 있다. 저장소가 공개라면 DB 비밀번호·JWT 시크릿 교체 필요 (CLAUDE.md §3 위반). 같은 커밋에 프로젝트 통째 중복 폴더(`Haruchip-main/Haruchip-main/Haruchip-main/`, 616개 파일)와 빌드 산출물도 있다 — 소은 결정으로 이번엔 그대로 둠.
+- 원본 저장소(kimsoyoung000/Haruchip)로 합치려면 PR이 필요하다.
+
+## 28. main ↔ feature 합치기 + 노출된 비밀값 교체 (2026-12-09, Windows PC)
+
+### 28-1. 합치기
+
+- `main`(Windows PC 작업 §24~26: 항목별 API, 앱 전환, 위젯, 버그 3개, Gradle 업그레이드)과 `feature/haruchip-backend-auth-20261202`(Mac 작업 §27)가 서로를 포함하지 않고 갈라져 있었다 → `main`에 feature를 merge (`af6ecc5`).
+- 소은 결정: **충돌은 최신(feature, 12-08) 쪽으로** (`git merge -X theirs`). 양쪽이 모두 바꾼 파일은 4개: `android/settings.gradle`, `android/gradle/wrapper/gradle-wrapper.properties`, `pubspec.yaml`, `pubspec.lock`.
+  - Android 빌드 설정은 Mac/김소영 값으로: Gradle **8.11.1** / AGP **8.9.1** / Kotlin 2.2.20 (§26-4에서 올린 8.14.3 / 8.11.1은 되돌아감). `permission_handler: 11.3.1`.
+  - `pubspec.lock`이 Mac 쪽(위젯 패키지 없음)으로 들어와 `home_widget`이 빠졌다 → 그 항목만 다시 넣음 (`ddec8a0`).
+- 합치기 전 main은 태그 `backup/main-before-merge-feature-20261209`.
+- Windows 작업(위젯, 항목별 동기화, 외부 캘린더 "준비 중", 서버 API)은 모두 남아 있음을 확인.
+
+### 28-2. ⚠️ 비밀값 노출 대응 (§27-5에서 발견한 것)
+
+- `ff83d1c`의 `Haruchip-main/Haruchip-main/.env`는 **이 Windows PC의 백엔드 `.env`와 값이 같았다**(해시 비교, 값은 출력 안 함). `dev.json`(앱 루트), `android/social.properties`도 함께 커밋됨. **두 저장소(ssoeun-y/Haruchip_soeun, kimsoyoung000/Haruchip) 모두 공개.**
+- 조치 (`86b0d96`):
+  1. 세 파일 git 추적 해제 (로컬 파일 유지). `.gitignore`에 `.env`, `**/.env`, `/dev.json` 추가 → 어느 폴더에 둬도 다시 커밋 안 됨.
+  2. **이 PC의 DB 비밀번호·JWT 서명 키를 새 값으로 교체** (`ALTER USER` + 백엔드 `.env`). 새 비밀번호로 DB 접속 확인. 노출된 값은 이제 쓸모없음. 기존 로그인 토큰은 무효 → 다시 로그인.
+  3. 앱 폴더의 `.env` 복사본(옛 값)은 삭제.
+- 위험도: DB 계정은 이 PC 안에서만 접속 가능(`localhost`/`127.0.0.1`)이라 낮음. 카카오 앱 ID·네이티브 키, 구글 클라이언트 ID는 원래 앱에 들어가는 공개 식별자.
+- **남은 결정**: 비밀값이 **git 이력**(`ff83d1c`)에는 여전히 있다. 이력에서 지우려면 이력 재작성 + 강제 push가 필요하고, 원본 저장소(kimsoyoung000)는 김소영 계정으로 해야 한다. 값은 이미 교체해서 급하진 않음.
+- 카카오 **JavaScript 키**도 노출됨 — 웹에서 쓰려면 카카오 콘솔에 등록된 도메인에서만 동작하지만, 신경 쓰이면 콘솔에서 재발급.
+
+### 28-3. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| 백엔드 `./gradlew test` | 71 / 71 통과 |
+| `flutter analyze` | 오류 0 |
+| Flutter 전체 | **431 통과 / 44 실패** — 실패 44개 기준선과 이름까지 동일. 처음엔 45개였는데, 1개는 §26에서 내가 쓴 위젯 테스트가 "오늘 날짜"에 의존한 버그(일주일 지나 D-day → D+7)라 기준 날짜를 받도록 고침 |
+| Android 빌드 | 이 PC(Flutter 3.47.6)는 AGP 8.11.1 이상을 요구 → Mac/김소영 버전(8.9.1)으로는 **이 PC에서 빌드 불가**. Mac(3.50.1)도 불가(§27-4). 김소영 PC에서만 확인됨 → **팀 Flutter 버전 통일 필요** |
+
+### 28-4. 정리할 것
+
+- `soyung.md`가 두 개: 이 파일(앱 폴더, 최신)과 `Haruchip-main/soyung.md`(§26까지, 옛 위치). 이 파일에 이어 쓴다. 옛 파일 정리는 소은 확인 후.
+- 중복 폴더 `Haruchip-main/Haruchip-main/Haruchip-main/`(616개), `Haruchip-main/Haruchip-main/haruchip-backend/`(174개)는 §27-5 결정대로 그대로 둠.
+
+## 29. 보관 기간 영구 삭제 — 탈퇴 15일 · 로그인 기록 30일 · 휴지통 30일 (2026-12-09)
+
+### 29-1. 무엇을
+
+| 정책 (§22 팀 결정) | 동작 |
+|---|---|
+| 탈퇴 15일 후 영구 파기 | 탈퇴(`users.is_deleted`)한 지 15일 지난 계정을 **사용자 행까지 완전 삭제** (소은 결정 2026-12-09) |
+| 로그인 기록 30일 | `login_histories.created_at`이 30일 지난 행 삭제 |
+| 휴지통 30일 | `trash_items.deleted_at` 30일 지난 행 + 휴지통에 들어간(`is_deleted`) 카테고리·일정 원본 중 30일 지난 것 삭제 |
+
+- 매일 **04:30(KST)** 자동 실행 (`RetentionService`). 리프레시 토큰 정리(04:00) 다음.
+- **기본은 꺼짐** — 영구 삭제는 실제로 돌리기 전 사람 확인 대상(CLAUDE.md ⑤). 켜려면 서버 환경변수 `HARUCHIP_RETENTION_ENABLED=true` (`.env.example`에 키 추가). 일수는 `application.yml`의 `haruchip.retention.*`.
+- 탈퇴자 1명 삭제 순서 (`WithdrawnUserPurger`, 1명씩 별도 트랜잭션 — 한 명 실패해도 나머지는 계속, 다음 날 재시도):
+  1. 이 사람이 방장인 방 = 탈퇴 때 남은 사람이 없어 삭제 처리된 방 → 방과 그 안의 댓글·일정·초대코드·가능시간·멤버
+  2. 다른 사람 방에 남긴 댓글·일정·초대코드·가능시간·멤버십
+  3. 친구 관계(양방향)
+  4. 커플·군대 공유방: 혼자 남은 방은 삭제, 다른 사람이 있으면 멤버에서만 제외
+  5. 업로드 사진 — DB 행 삭제, **디스크 파일은 DB 삭제가 커밋된 뒤** 지움(롤백 시 파일 보존)
+  6. 리프레시 토큰, 로그인 기록, 앱 데이터, 카테고리, 일정, 휴지통
+  7. 사용자 행
+- **안전장치**: 다른 사람이 쓰는 방의 방장으로 남아 있으면(탈퇴 때 위임이 안 된 비정상 상태) 남의 방을 지우지 않도록 그 사람은 건너뛰고 경고 로그.
+- 다른 사람 방에 남긴 댓글·일정도 지운다 → 그 방 사람들에겐 해당 글이 사라진다 (완전 삭제 결정에 따름).
+- DB 구조 변경 없음. 새 파일: `domain/retention/{RetentionService,WithdrawnUserPurger}.java`, `global/config/RetentionProperties.java`. `FileStorageService.deleteQuietly` 추가(파일명 화이트리스트·경로 검증 동일).
+
+### 29-2. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| 새 통합 테스트 `RetentionIntegrationTest` (3개) | 통과 — ① 14일엔 보존, 16일엔 계정·카테고리·일정·휴지통·앱데이터·토큰·로그인기록·친구·댓글·멤버십·혼자 방 모두 삭제, 함께 쓰던 방은 남고 방장은 상대, 상대의 댓글·데이터 보존 ② 로그인 기록·휴지통·삭제 표시 카테고리 30일 경계, 휴지통 아닌 카테고리 보존 ③ 비정상 방장 탈퇴자 건너뜀, 기본 설정에선 자동 실행 안 함 |
+| 백엔드 전체 | **74 / 74 통과** (기존 71 + 3) |
+| 실제 MariaDB에서 실행 | 안 함 — 영구 삭제라 켜기 전 확인 원칙. 테스트는 H2(MariaDB 모드) |
+
+### 29-3. 남은 것
+
+- **운영에서 켜는 결정** (`HARUCHIP_RETENTION_ENABLED=true`). 켜기 전 운영 DB 백업 권장 (`deploy/backup.sh`).
+- 커플·군대 공유방 중 탈퇴자가 owner가 아닌 방은 탈퇴 시점의 `leave` 처리에 의존(파트너방은 탈퇴 때 처리됨).
+- 앱 휴지통 화면의 30일 카운트다운은 기존대로 앱이 계산. 서버 삭제 후 다음 로그인 때 목록에서도 사라진다.
+
+## 30. 구글 캘린더 실제 연동 (2026-12-09)
+
+### 30-1. 발견한 가짜 동작 (모두 교체)
+
+| 위치 | 예전 동작 |
+|---|---|
+| 캘린더 연동 화면 `_handleCloudOAuthToggle` | 임시 클라이언트 ID(`haruchip-google-calendar-oauth-client`)로 브라우저를 열고, **열리기만 하면** "연동됨" |
+| 프로필 설정 구글/네이버 토글 | 누르기만 하면 "연동됨" (권한 요청 없음) |
+| `ExternalCalendarPushService` | §26에서 "준비 중"으로 바꿔 둠 (실제 전송 없음) |
+| 화면의 구글 캘린더 목록 "개인 일정/업무" | 실제 구글 캘린더 ID가 아닌 지어낸 값 |
+| 종일 일정 변환 | end.date 를 시작일과 같게 → 구글 규칙(종료일 미포함)상 **400 거절** |
+
+### 30-2. 무엇을
+
+- **연결**: 기존 구글 로그인 패키지(google_sign_in 7.2)의 권한 요청으로 `calendar.events` 범위(일정 추가·수정·삭제만)를 받는다. **토큰을 실제로 받았을 때만** 연결됨으로 표시. 취소·실패면 꺼진 채 안내 (`GoogleAuthService.calendarAccessToken`, `ExternalCalendarPushService.connectGoogle`).
+- 두 화면(캘린더 연동, 프로필 설정)이 같은 `toggleExternalCalendar`(`lib/features/calendar/services/external_calendar_connector.dart`)를 쓴다. **네이버는 "준비 중"** 안내 (가짜 브라우저 안 엶).
+- **전송**: 일정 저장 시(`pushPlanItem`, 일정 등록 화면에서 이미 호출 중) 권한 화면 없이 토큰을 받아 `POST https://www.googleapis.com/calendar/v3/calendars/primary/events` (`GoogleCalendarApi`).
+  - 같은 일정을 다시 저장하면 **새로 만들지 않고 PATCH** — 하루칩 일정 ID ↔ 구글 이벤트 ID를 이 기기에 저장(`GoogleEventIdStore`, `haruchip.device.googleEventIds.v1`, 계정 동기화 안 함).
+  - 구글에서 사용자가 지운 일정(404/410)이면 새로 만든다. 401이면 토큰을 버리고 "다시 연결" 안내.
+  - 허용한 적 없으면 보내지 않고 "설정에서 구글 캘린더 연결" 안내. 성공이라고 하지 않는다.
+- **대상 캘린더는 기본 캘린더(primary) 고정** — 다른 캘린더를 고르려면 캘린더 목록 권한(추가 범위)이 필요해 이번엔 안 함. 화면의 "개인/업무"를 골라도 기본 캘린더로 간다.
+- **변환 수정**: 종일 일정 end.date = 마지막 날 **다음 날**, 시간 일정 종료 없으면 +1시간. KST(+09:00), 반복 RRULE, 알림 overrides 는 기존 그대로.
+- **보안 (§9)**: 요청은 `www.googleapis.com` 고정·리다이렉트 안 따라감, 토큰은 메모리에서만(저장·로그 안 함), 실패 로그에 일정 제목 등 원문 대신 오류 종류만.
+- main.dart 에서 Android·iOS 일 때만 실제 클라이언트 연결 (웹·데스크톱·테스트는 "준비 중").
+
+### 30-3. 소은이 할 일 (구글 콘솔 — 앱 ID가 쓰는 프로젝트 `932846129523`, haruchip-6a5aa)
+
+1. **API 및 서비스 → 라이브러리 → Google Calendar API → 사용**
+2. **OAuth 동의 화면 → 범위 추가**: `.../auth/calendar.events` (민감 범위). 앱이 "테스트" 상태면 **테스트 사용자**에 실제로 써 볼 구글 계정 추가.
+3. 출시 전: 민감 범위라 구글 앱 검증 신청 필요 (개인정보처리방침 URL 등).
+
+### 30-4. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| 새 테스트 `google_calendar_sync_test.dart` (8개) | 통과 — 첫 전송은 기본 캘린더에 추가 + ID 기억, 재전송은 수정(중복 없음), 구글에서 지운 일정은 새로 생성, 권한 없음/401 시 안 보내고 재연결 안내, 오류 메시지에 제목 없음, 종일 end=다음 날·시간 +1h·KST, 연결 버튼 성공/취소, **실제 클라이언트가 `POST www.googleapis.com/calendar/v3/calendars/primary/events` 요청을 실제로 만든다**(테스트에서 전송 차단) |
+| 화면 테스트 | 가짜 연결을 기대하던 3개를 "권한 동의 성공 시에만 켜짐"으로 바로잡고(지우거나 skip 안 함), "동의 실패 시 꺼진 채" 테스트 1개 추가 |
+| Flutter 전체 | **441 통과 / 43 실패** — 새 실패 0, 기존 실패 1개("카드를 탭하면 선택 상태로 바뀐다")가 통과로 바뀜 |
+| `flutter analyze` | 오류 0 |
+| 실제 구글 계정으로 전송 | **미확인** — 기기·에뮬레이터 없음 + 위 콘솔 설정 필요 |
+
+### 30-5. 남은 것
+
+- 하루칩에서 일정을 **삭제**할 때 구글 일정도 지우기 (`GoogleCalendarApi.deleteEvent`는 준비됨, 일정 삭제 경로에 연결 필요).
+- 일정 등록 화면이 전송 결과를 보여주지 않음(기존부터 결과 무시) — 실패 안내 스낵바 필요.
+- 구글 캘린더 선택(기본 외), 네이버 캘린더 실제 연동.
+
+## 31. 캘린더 달력 왼쪽 아래 "구글" 연동 토글 (2026-12-09)
+
+- 소은 요청: 설정까지 안 들어가고 캘린더에서 바로 구글 연동을 켜고 끄게, **달력 왼쪽 아래**에 토글.
+- 월간 보기에서 달력 바로 아래 **날짜 제목 줄의 맨 왼쪽**에 "● 구글" 칩 (`lib/features/calendar/widgets/google_calendar_toggle_chip.dart`). 새 줄을 만들지 않아 기존 Zero-Scroll(한 화면에 달력+날짜+일정 버튼) 유지.
+- 동작은 설정 토글과 같은 `toggleExternalCalendar`: 켤 때 **구글 권한 동의 성공 시에만 켜짐**, 다시 누르면 바로 꺼짐. 권한 화면이 떠 있는 동안 중복 탭 방지(로딩 표시). 켜짐 = 구글 파랑, 꺼짐 = 회색. 화면읽기용 라벨·툴팁 포함.
+- 새 디자인 토큰 `AppColors.googleBlue`(#4285F4, 구글 브랜드색) — 색은 토큰으로만 추가 규칙.
+- 검증: 새 테스트 `google_calendar_toggle_chip_test.dart` 3개 통과(달력 아래·왼쪽 위치, 동의 성공 시 켜짐·재탭 시 꺼짐, 실패 시 꺼진 채 안내, 320px + 큰 글씨 1.3 넘침 없음). 반응형 점검에서 캘린더 화면 넘침 0건. Flutter 전체 **444 통과 / 43 실패**(새 실패 0). analyze 오류 0.
